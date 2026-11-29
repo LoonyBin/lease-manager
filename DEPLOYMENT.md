@@ -20,6 +20,7 @@ that actually exists today. If you are recovering the service, start at
 | Build | The repository `Dockerfile` (Dokku's dockerfile builder) |
 | Processes | `Procfile` — `web` (Thruster + Rails) and `worker` (Solid Queue) |
 | Deploy trigger | `.github/workflows/deploy.yml`, on a successful CI run on `main` |
+| Monitoring | UptimeRobot on `/health/ready` every 5 min; GitHub `Uptime` workflow as a slow backstop, observed every 3–11 h in November 2026 — see [Uptime monitoring](#uptime-monitoring) |
 | File storage | Backblaze B2 bucket `lease-manager` (see `config/storage.yml`) |
 
 ---
@@ -70,7 +71,7 @@ The alert text is fixed; no job output is copied into the issue.
 **What it means.** Either the push failed and the previous release is still serving (the site looks
 fine, but the change is not live), or the release went live and failed its post-deploy checks.
 The run shows which. The uptime alert (`production-down`) tracks the site being down and is a
-separate issue.
+separate issue — see [Uptime monitoring](#uptime-monitoring).
 
 - A further failure while the issue is open updates its "Latest failed deploy" line and adds no
   comment, except one "still failing" mention after 12 hours.
@@ -252,6 +253,92 @@ SELECT task_key, run_at FROM solid_queue_recurring_executions ORDER BY run_at DE
 -- Anything that blew up
 SELECT id, created_at FROM solid_queue_failed_executions ORDER BY created_at DESC LIMIT 20;
 ```
+
+---
+
+## Uptime monitoring
+
+Two independent checks watch the public site, and neither of them needs anybody to merge anything:
+
+- the **outside monitor** is the fast one, checking every five minutes;
+- the **GitHub `Uptime` workflow** is the slow backstop, running every few hours.
+
+### The outside monitor
+
+A free [UptimeRobot](https://uptimerobot.com) account, owned by the repository owner, carries one
+monitor named "Lease Manager readiness". It is a plain **HTTP** monitor on
+`https://lease-manager.loonyb.in/health/ready`, it checks every five minutes, and it alerts by
+email to the account owner's address.
+
+Its settings live in that account, not in this repository, so nobody working here can read or
+change them from the code. UptimeRobot follows redirects by default and does not document what it
+reports for an endless redirect, so **this monitor may report a redirect loop as healthy** — which
+is exactly what went unnoticed during the October 2026 outage.
+
+### The GitHub uptime check
+
+`.github/workflows/uptime.yml` runs `bin/verify-release` against the public hostname. It makes the
+same six unauthenticated requests as the post-deploy check (see
+[What is checked after a release](README.md#what-is-checked-after-a-release)), with two differences:
+
+- the worker check is relaxed to "a worker is alive" (`REQUIRE_FRESH_WORKER=0`), because there is
+  no deploy for the worker to be newer than;
+- each check may keep retrying for up to 60 seconds before it counts as failed.
+
+`curl` does not follow redirects, so a redirect loop shows up as a failed check rather than
+being followed through to a healthy answer. Which checks fail depends on the loop: in the
+October–November 2026 incident every URL on the site redirected, so all six failed; a loop
+between `/` and `/login` fails only the `/login` check, because the root-path check accepts
+the first redirect to `/login`. Either way the run fails and the alert opens.
+
+**The cadence is much slower than the cron line suggests.** The workflow asks for a run every five
+minutes (`cron: '2-57/5 * * * *'`), but GitHub's scheduler is under no obligation to keep that
+promise. Reading the run list for November 2026: 88 scheduled runs between 4 and 29 November, all
+of them passing, with gaps of 3 hours 20 minutes at the shortest, 6 hours 48 minutes at the median
+and 10 hours 51 minutes at the longest. Roughly 7,000 runs were requested over that period and 88
+happened. This check therefore catches what the outside monitor might miss — a redirect loop, a
+stopped worker — but hours late.
+
+The workflow file is `.github/workflows/uptime.yml`; the script it calls to raise the alert is
+`bin/alert-notify`, which serves both this alert and the deploy alert.
+
+### When the site is down
+
+A failed check opens a GitHub issue titled **Lease Manager public checks failed**, labelled
+`production-down` and assigned to `TMaYaD`. It mentions them and links the failing run. The alert
+text is fixed; no job output is copied into the issue.
+
+- Any result other than `success` counts as down — including a check that was cancelled, skipped
+  or timed out, because a check that did not finish proved nothing.
+- While the issue is open, further failures change it silently: the run and attempt numbers are
+  written into hidden markers in the body, and no comment is added. The one exception is a "still
+  fail" comment, added once every 12 hours. Only issues opened by `github-actions[bot]` count, so
+  an issue opened by hand with the same label is ignored.
+- The first successful scheduled run that is newer than the recorded failure comments on the issue
+  and closes it as completed. Run and attempt numbers are compared, so a re-run of an old run
+  cannot close a newer failure.
+- **Closing the issue by hand does not silence anything.** The next failed check opens a new one.
+
+The deploy alert (`deploy-failed`) is a separate issue about a different thing — see
+[When a deploy fails](#when-a-deploy-fails).
+
+### Drill
+
+```bash
+gh workflow run uptime.yml -f drill=true
+```
+
+The drill points the check at `https://lease-manager.loonyb.in/alert-drill`, where every request
+returns 404, so the check fails without touching production. It then opens its own issue, titled
+**DRILL: Lease Manager public checks failed**, labelled `uptime-drill` and assigned to `TMaYaD`.
+Every drill opens its own issue.
+
+The drill issue closes on the next successful scheduled run, which at the measured cadence can be
+hours later. If a drill passes, the notify job fails with "Drill passed unexpectedly; no alert was
+tested."
+
+Drill [#286](https://github.com/LoonyBin/lease-manager/issues/286) on 4 November 2026 proved that
+the drill alert and its recovery notice reach the repository owner.
 
 ---
 
@@ -695,15 +782,24 @@ Recorded here so a reader is not misled by omission:
 - **No scheduled off-host database backup, and no rehearsed restore.** The largest gap here, and the
   only one that can lose data outright. Still open work. See
   [Disaster recovery procedure — not yet written](#disaster-recovery-procedure--not-yet-written).
-- **No uptime monitoring or alerting.** Nothing pages anyone if the site stops answering, if the
-  certificate approaches expiry, or if the `worker` process stops. The application does report its
-  own exceptions to Sentry when `SENTRY_DSN` is set, which covers errors raised by code that runs —
-  but an outage in front of the application raises nothing, so Sentry stays silent through it. A
-  failed deploy does open an alert issue (see [When a deploy fails](#when-a-deploy-fails)), but that
-  happens solely when someone merges. **This gap has already cost a 30-day outage:** on
-  2026-10-02 the deploy verification reported the site returning `301` on all six checks, in red,
-  and the site stayed down until 2026-11-01, when someone looked. Closing it means an external uptime check against
-  `/health/ready` that can alert.
+- **Fast detection may miss a redirect loop.** Only the outside monitor checks every few minutes, and
+  as a plain HTTP check it may report a redirect loop as healthy. The GitHub check catches the loop
+  too, but only hours later. See [Uptime monitoring](#uptime-monitoring).
+- **The fast check does not watch the worker.** `/health/ready` does not cover the `worker` process,
+  so a stopped worker is caught only by the GitHub check, hours later.
+- **No warning before the certificate expires.** An expired certificate shows up only as failed
+  checks once it has expired.
+- **One recipient, no escalation.** Both alerts go to one person, by email and GitHub notification.
+  There is no on-call rotation and no second contact.
+- **Nothing behind the login is checked.** The public checks prove that the site answers, not that
+  it works — see [What none of this catches](README.md#what-none-of-this-catches).
+
+Those gaps are what [Uptime monitoring](#uptime-monitoring) still leaves open, and they have been
+paid for once already: on 2026-10-02 the deploy verification reported the site returning `301` on
+all six checks, in red, and the site stayed down until 2026-11-01, when someone looked. The
+application does report its own exceptions to Sentry when `SENTRY_DSN` is set, which covers errors
+raised by code that runs — but an outage in front of the application raises nothing, so Sentry
+stays silent through it.
 - **Stale Google Cloud repository variables are still set** — `GCP_PROJECT_ID`, `GCP_REGION`,
   `CICD_SERVICE_ACCOUNT` and `WIF_PROVIDER`, all dated 2026-03-23, left behind by the migration off
   Cloud Run. No workflow reads them. They are harmless but misleading to anyone reading the

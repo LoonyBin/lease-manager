@@ -119,6 +119,12 @@ If a deploy fails, it opens a GitHub issue assigned to the repository owner, and
 the next successful deploy closes it. See
 [When a deploy fails](DEPLOYMENT.md#when-a-deploy-fails).
 
+Production is watched continuously as well. An outside monitor checks the public
+site every five minutes, and a GitHub scheduled check runs every few hours as a
+backstop; it opens a `production-down` issue assigned to the repository owner when
+the site stops answering, and closes it on recovery. See
+[Uptime monitoring](DEPLOYMENT.md#uptime-monitoring).
+
 ### What is checked after a release
 
 `bin/verify-release` runs at the end of every deploy, and can be run by hand
