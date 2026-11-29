@@ -20,7 +20,7 @@ that actually exists today. If you are recovering the service, start at
 | Build | The repository `Dockerfile` (Dokku's dockerfile builder) |
 | Processes | `Procfile` — `web` (Thruster + Rails) and `worker` (Solid Queue) |
 | Deploy trigger | `.github/workflows/deploy.yml`, on a successful CI run on `main` |
-| Monitoring | UptimeRobot on `/health/ready` every 5 min; GitHub `Uptime` workflow as a backstop every 3–11 h — see [Uptime monitoring](#uptime-monitoring) |
+| Monitoring | UptimeRobot on `/health/ready` every 5 min; GitHub `Uptime` workflow as a slow backstop, observed every 3–11 h in November 2026 — see [Uptime monitoring](#uptime-monitoring) |
 | File storage | Backblaze B2 bucket `lease-manager` (see `config/storage.yml`) |
 
 ---
@@ -285,7 +285,11 @@ same six unauthenticated requests as the post-deploy check (see
   no deploy for the worker to be newer than;
 - each check may keep retrying for up to 60 seconds before it counts as failed.
 
-`curl` does not follow redirects, so a redirect loop fails every one of the six checks.
+`curl` does not follow redirects, so a redirect loop shows up as a failed check rather than
+being followed through to a healthy answer. Which checks fail depends on the loop: in the
+October–November 2026 incident every URL on the site redirected, so all six failed; a loop
+between `/` and `/login` fails only the `/login` check, because the root-path check accepts
+the first redirect to `/login`. Either way the run fails and the alert opens.
 
 **The cadence is much slower than the cron line suggests.** The workflow asks for a run every five
 minutes (`cron: '2-57/5 * * * *'`), but GitHub's scheduler is under no obligation to keep that
