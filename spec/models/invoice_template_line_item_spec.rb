@@ -65,11 +65,16 @@ RSpec.describe InvoiceTemplateLineItem do
         .to include("uses a number outside the accepted range (0.000000000000001 to 999999999999999)")
     end
 
-    it "rejects a number written as text outside the accepted range", :aggregate_failures do
+    it "rejects text in a formula", :aggregate_failures do
       line_item = build(:invoice_template_line_item, amount_expression: 'ROUNDUP("1e100000000", 0)')
       expect(line_item).not_to be_valid
-      expect(line_item.errors[:amount_expression])
-        .to include("uses a number outside the accepted range (0.000000000000001 to 999999999999999)")
+      expect(line_item.errors[:amount_expression]).to include("uses an unsupported value: text")
+    end
+
+    it "rejects a function that is not documented", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: 'CONCAT("1", "2")')
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("uses an unsupported function: CONCAT")
     end
 
     it "rejects a formula over 1000 characters", :aggregate_failures do

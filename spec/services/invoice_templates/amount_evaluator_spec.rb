@@ -115,13 +115,22 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
       "a number of 10^15 or more" => ["1000000000000000", "1e15", "ROUNDUP(1e100000000, 0)",
                                       "ROUND(1e100000000)", "LEN(LEFT(\"ab\", 1e100000000))",
                                       "invoice_date + 1e100000000", "1e100000000 + 1"],
-      "a number written as text outside the accepted range" => ["ROUNDUP(\"1e100000000\", 0)",
-                                                                "ROUND(\"1e100000000\", 0)",
-                                                                "ROUNDDOWN(\"1e100000000\", 0)",
-                                                                "LEFT(\"ab\", \"1e100000000\")",
-                                                                "MID(\"ab\", \"1e100000000\", 1)",
-                                                                "ROUNDUP(\"1000000000000000\", 0)",
-                                                                "ABS(\"1e100000000\")"],
+      "a function that is not documented" => ["CONCAT(\"1\", \"2\")", "MIN(rent, 1)",
+                                              "ROUNDUP(CONCAT(\"1e\", \"100000000\"), 0)",
+                                              "ROUNDDOWN(CONCAT(\"1e\", \"100000000\"))",
+                                              "LEN(LEFT(\"ab\", CONCAT(\"1e\", \"100000000\")))",
+                                              "LEN(MID(\"ab\", 1, CONCAT(\"1e\", \"100000000\")))"],
+      "a list of values" => ["{1, 2}", "MAP({1, 2}, a, a)",
+                             "SUM(MAP({1, 2}, a, MAP({3, 4}, b, b)))"],
+      "text" => ["ROUNDUP(\"1e100000000\", 0)",
+                 "ROUND(\"1e100000000\", 0)",
+                 "ROUNDDOWN(\"1e100000000\", 0)",
+                 "LEFT(\"ab\", \"1e100000000\")",
+                 "MID(\"ab\", \"1e100000000\", 1)",
+                 "ROUNDUP(\"1000000000000000\", 0)",
+                 "ABS(\"1e100000000\")",
+                 "ROUNDUP(\"500\", 0)",
+                 "LEN(\"abc\")"],
       "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"]
     }
 
@@ -141,6 +150,17 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
 
     it "still rejects a ROUNDUP precision outside the accepted range" do
       expect(outcome_within(2) { evaluator.evaluate("ROUNDUP(n, 1e100000000)") })
+        .to eq([:raised, "InvoiceTemplates::EvaluationError"])
+    end
+
+    it "names the function that is not documented" do
+      expect { described_class.check_expression!("MIN(rent, 1)") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported function: MIN")
+    end
+
+    it "rejects a computed number that is too large to round" do
+      expression = "ROUNDUP(999999999999999 * 999999999999999 * 999999999999999, 0)"
+      expect(outcome_within(2) { evaluator.evaluate(expression) })
         .to eq([:raised, "InvoiceTemplates::EvaluationError"])
     end
   end
@@ -180,12 +200,8 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
       expect(evaluator.evaluate(expression)).to eq(500)
     end
 
-    it "evaluates a number written as text inside the accepted range" do
-      expect(evaluator.evaluate('ROUNDUP("500", 0)')).to eq(500)
-    end
-
-    it "keeps text that is not a number" do
-      expect(evaluator.evaluate('LEN("abc")')).to eq(3)
+    it "evaluates a rounded amount with a fractional precision" do
+      expect(evaluator.evaluate("ROUND(rent * prorata, 2.9)")).to eq(BigDecimal("516.13"))
     end
   end
 
