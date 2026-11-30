@@ -52,6 +52,30 @@ RSpec.describe InvoiceTemplateLineItem do
       expect(line_item.errors[:amount_expression]).to include("is not a valid expression")
     end
 
+    it "rejects an unsupported operator", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "rent ^ 2")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("uses an unsupported operator: ^")
+    end
+
+    it "rejects a number outside the accepted range", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "rent * 1e15")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression])
+        .to include("uses a number outside the accepted range (0.000000000000001 to 999999999999999)")
+    end
+
+    it "rejects a formula over 1000 characters", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "#{'1+' * 500}1")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("is longer than 1000 characters")
+    end
+
+    it "accepts a formula inside the limits" do
+      line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, 2)")
+      expect(line_item).to be_valid
+    end
+
     it "accepts names with known placeholders" do
       line_item = build(:invoice_template_line_item, name: "Rent for {month_name} {year}")
       expect(line_item).to be_valid

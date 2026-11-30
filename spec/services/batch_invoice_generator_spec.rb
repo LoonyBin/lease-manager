@@ -126,5 +126,24 @@ RSpec.describe BatchInvoiceGenerator do
         expect { generate_invoices }.to change(Invoice, :count).by(1)
       end
     end
+
+    context "when a saved template's formula is outside the limits" do
+      let!(:other_lease) { create(:lease, start_date: date - 1.month, duration_months: 12) }
+
+      before do
+        # Written straight to the column, so the template is saved the way a
+        # template saved before these limits existed would be.
+        active_lease.invoice_templates.first.line_items.each do |line_item|
+          # rubocop:disable-next Rails/SkipsModelValidations -- the formula is saved the way an older template holds it
+          line_item.update_column(:amount_expression, "10 ^ 100000000")
+        end
+      end
+
+      it "skips that template and still processes the rest", :aggregate_failures do
+        generate_invoices
+        expect(Invoice.where(lease: other_lease).where.not(invoice_template_id: nil)).to be_present
+        expect(Invoice.where(lease: active_lease).where.not(invoice_template_id: nil)).to be_empty
+      end
+    end
   end
 end
