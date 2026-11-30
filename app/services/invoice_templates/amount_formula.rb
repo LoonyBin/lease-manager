@@ -31,9 +31,16 @@ module InvoiceTemplates
     # either.
     OPERATOR_CATEGORIES = %i[operator comparator combinator].freeze
 
+    # Token categories an amount formula may hold. A formula is arithmetic
+    # over the template variables, so it holds numbers, the variables, the
+    # operators and the parentheses of the calls it makes. Every other
+    # category is rejected.
+    SUPPORTED_CATEGORIES = %i[numeric identifier operator grouping function].freeze
+
     # Values an amount formula may not hold, other than numbers.
     UNSUPPORTED_VALUES = {
-      string: "text", array: "a list", logical: "a boolean", datetime: "a date", null: "null"
+      string: "text", array: "a list", logical: "a boolean", datetime: "a date", null: "null",
+      case: "a case expression", access: "an indexed value"
     }.freeze
 
     # Message for a formula that is too long.
@@ -107,19 +114,21 @@ module InvoiceTemplates
       end
 
       # Checks the values the formula may hold. A formula is arithmetic over
-      # the template variables, so it holds numbers and nothing else.
+      # the template variables, so it holds numbers and nothing else. A token
+      # whose category is not supported is rejected, so a construct the
+      # tokenizer reports in a category of its own is refused as well.
       def check_value!(token)
         return check_literal!(token.value) if token.category == :numeric
-        return unless UNSUPPORTED_VALUES.key?(token.category)
+        return if SUPPORTED_CATEGORIES.include?(token.category)
 
-        raise EvaluationError, "uses an unsupported value: #{UNSUPPORTED_VALUES[token.category]}"
+        description = UNSUPPORTED_VALUES.fetch(token.category, token.category.to_s.tr("_", " "))
+        raise EvaluationError, "uses an unsupported value: #{description}"
       end
 
       # Checks that a number written in the formula is inside the accepted
       # range. Zero is accepted, so a formula can use it freely.
       def check_literal!(value)
-        return if value.zero?
-        return if value.abs >= SMALLEST_LITERAL && value.abs < LITERAL_LIMIT
+        return if value.zero? || (value.abs >= SMALLEST_LITERAL && value.abs < LITERAL_LIMIT)
 
         raise EvaluationError, OUT_OF_RANGE_MESSAGE
       end
@@ -154,10 +163,9 @@ module InvoiceTemplates
         depth = 0
 
         tokens[(function_index + 1)..].to_a.each_with_index do |token, offset|
-          index = function_index + 1 + offset
           depth += 1 if token.open?
           depth -= 1 if token.close?
-          return index if token.close? && depth.zero?
+          return function_index + 1 + offset if token.close? && depth.zero?
         end
 
         nil
@@ -170,10 +178,9 @@ module InvoiceTemplates
         comma = nil
 
         tokens[(function_index + 1)...close_index].each_with_index do |token, offset|
-          index = function_index + 1 + offset
           depth += 1 if token.open?
           depth -= 1 if token.close?
-          comma = index if depth == 1 && token.grouping? && token.value == :comma
+          comma = function_index + 1 + offset if depth == 1 && token.grouping? && token.value == :comma
         end
 
         comma

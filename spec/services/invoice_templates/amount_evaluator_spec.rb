@@ -137,7 +137,9 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
       "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"],
       "a boolean" => ["true"],
       "a date" => ["2026-11-01"],
-      "a null value" => ["null", "ROUND(rent, null)"]
+      "a null value" => ["null", "ROUND(rent, null)"],
+      "a case expression" => ["CASE 1 WHEN 1 THEN rent ELSE 0 END", "case rent when 1 then 2 end"],
+      "an indexed value" => ["rent[1]"]
     }
 
     rejected.each do |reason, expressions|
@@ -197,6 +199,11 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
     it "rejects a null value" do
       expect { described_class.check_expression!("null") }
         .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported value: null")
+    end
+
+    it "names a construct that is not supported" do
+      expect { described_class.check_expression!("CASE 1 WHEN 1 THEN rent ELSE 0 END") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported value: a case expression")
     end
 
     it "leaves a computed rounding precision to the runtime check" do
