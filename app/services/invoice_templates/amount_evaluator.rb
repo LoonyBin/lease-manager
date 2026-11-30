@@ -18,6 +18,11 @@ module InvoiceTemplates
     # a number, and the computed number is checked too.
     MAX_ROUNDING_ARGUMENT = AmountFormula::LITERAL_LIMIT**2
 
+    # Message for a computed number that is too large to round. It is a
+    # different limit from the range a formula may write a number in, so it
+    # has its own message.
+    TOO_LARGE_TO_ROUND_MESSAGE = "uses a number that is too large to round (must be below 1e30)"
+
     def initialize(variables)
       @variables = variables
       @calculator = self.class.calculator
@@ -89,7 +94,7 @@ module InvoiceTemplates
     def self.check_rounding_argument!(numeric)
       return if numeric.abs < MAX_ROUNDING_ARGUMENT
 
-      raise EvaluationError, AmountFormula::OUT_OF_RANGE_MESSAGE
+      raise EvaluationError, TOO_LARGE_TO_ROUND_MESSAGE
     end
 
     private_class_method :bounded_rounding, :check_rounding_argument!

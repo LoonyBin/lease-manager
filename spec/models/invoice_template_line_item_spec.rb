@@ -95,6 +95,17 @@ RSpec.describe InvoiceTemplateLineItem do
       expect(line_item.errors[:amount_expression]).to include("is longer than 1000 characters")
     end
 
+    it "rejects a null value in a formula", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, null)")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("uses an unsupported value: null")
+    end
+
+    it "accepts a rounding precision the formula computes", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, rent / 130)")
+      expect(line_item).to be_valid
+    end
+
     it "accepts a formula inside the limits" do
       line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, 2)")
       expect(line_item).to be_valid

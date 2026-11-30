@@ -32,7 +32,9 @@ module InvoiceTemplates
     OPERATOR_CATEGORIES = %i[operator comparator combinator].freeze
 
     # Values an amount formula may not hold, other than numbers.
-    UNSUPPORTED_VALUES = { string: "text", array: "a list", logical: "a boolean", datetime: "a date" }.freeze
+    UNSUPPORTED_VALUES = {
+      string: "text", array: "a list", logical: "a boolean", datetime: "a date", null: "null"
+    }.freeze
 
     # Message for a formula that is too long.
     TOO_LONG_MESSAGE = "is longer than #{MAX_EXPRESSION_LENGTH} characters".freeze
@@ -131,9 +133,7 @@ module InvoiceTemplates
           next unless token.category == :function && SUPPORTED_FUNCTIONS.include?(token.value.to_s.upcase)
 
           precision = constant_number(argument_tokens(tokens, index))
-          next if precision.nil?
-
-          check_rounding_precision!(precision)
+          check_rounding_precision!(precision) unless precision.nil?
         end
       end
 
@@ -180,16 +180,18 @@ module InvoiceTemplates
       end
 
       # The number a group of tokens writes, when the tokens write one
-      # constant number. Returns nil when they write anything else, for
-      # example a variable or an expression.
+      # constant number. A constant is a single number, optionally with a
+      # unary minus in front of it. Anything else — a variable, or an
+      # expression that computes the number — returns nil, so the runtime
+      # check handles it.
       def constant_number(tokens)
         return nil if tokens.blank?
 
-        numbers = tokens.select { |token| token.category == :numeric }
-        return nil unless numbers.one?
+        sign = tokens.first.value == :negate ? -1 : 1
+        literal = sign == -1 ? tokens.drop(1) : tokens
+        return nil unless literal.one? && literal.first.category == :numeric
 
-        sign = tokens.first&.value == :negate ? -1 : 1
-        sign * numbers.first.value
+        sign * literal.first.value
       end
     end
   end

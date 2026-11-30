@@ -136,7 +136,8 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
                  "LEN(\"abc\")"],
       "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"],
       "a boolean" => ["true"],
-      "a date" => ["2026-11-01"]
+      "a date" => ["2026-11-01"],
+      "a null value" => ["null", "ROUND(rent, null)"]
     }
 
     rejected.each do |reason, expressions|
@@ -185,6 +186,21 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
 
     it "accepts a rounding precision that is written as a constant inside the accepted range" do
       expect { described_class.check_expression!("ROUND(rent, 12)") }.not_to raise_error
+    end
+
+    it "reports the computed limit when a computed number is too large to round" do
+      expect { evaluator.evaluate("ROUNDUP(1e14 * 1e14 * 100, 0)") }
+        .to raise_error(InvoiceTemplates::EvaluationError,
+                        "uses a number that is too large to round (must be below 1e30)")
+    end
+
+    it "rejects a null value" do
+      expect { described_class.check_expression!("null") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported value: null")
+    end
+
+    it "leaves a computed rounding precision to the runtime check" do
+      expect { described_class.check_expression!("ROUND(rent, rent / 130)") }.not_to raise_error
     end
 
     it "rejects a computed number that is too large to round" do
