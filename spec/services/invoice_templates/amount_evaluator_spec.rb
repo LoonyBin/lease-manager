@@ -9,7 +9,8 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
   let(:variables) do
     { "rent" => BigDecimal("1000"), "r" => BigDecimal("1000"),
       "prorata" => 16.to_d / 31, "f" => 16.to_d / 31,
-      "days_in_month" => 31, "n" => 31 }
+      "days_in_month" => 31, "n" => 31,
+      "invoice_date" => Date.new(2026, 11, 1), "year" => 2026 }
   end
 
   describe "#evaluate" do
@@ -103,6 +104,73 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
 
     it "truncates a fractional precision inside the accepted range" do
       expect(evaluator.evaluate("ROUNDUP(rent * prorata, 2.9)")).to eq(BigDecimal("516.13"))
+    end
+  end
+
+  describe "formula limits" do
+    rejected = {
+      "the exponent operator" => ["10 ^ 100000000", "rent * 10 ^ 100000000", "0.5 ^ 100000000", "2 ^ 0.5"],
+      "the shift operators" => ["1 << 100000000", "1 >> -100000000"],
+      "a ROUND precision outside the accepted range" => ["ROUND(n, 1e100000000)", "ROUND(n, 13)", "ROUND(n, -13)"],
+      "a number of 10^15 or more" => ["1000000000000000", "1e15", "ROUNDUP(1e100000000, 0)",
+                                      "ROUND(1e100000000)", "LEN(LEFT(\"ab\", 1e100000000))",
+                                      "invoice_date + 1e100000000", "1e100000000 + 1"],
+      "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"]
+    }
+
+    rejected.each do |reason, expressions|
+      expressions.each do |expression|
+        it "rejects #{expression}, which uses #{reason}" do
+          expect(outcome_within(2) { evaluator.evaluate(expression) })
+            .to eq([:raised, "InvoiceTemplates::EvaluationError"])
+        end
+      end
+    end
+
+    it "rejects a formula over 1000 characters" do
+      expect(outcome_within(2) { evaluator.evaluate("#{'1+' * 500}1") })
+        .to eq([:raised, "InvoiceTemplates::EvaluationError"])
+    end
+
+    it "still rejects a ROUNDUP precision outside the accepted range" do
+      expect(outcome_within(2) { evaluator.evaluate("ROUNDUP(n, 1e100000000)") })
+        .to eq([:raised, "InvoiceTemplates::EvaluationError"])
+    end
+  end
+
+  describe "within the limits" do
+    it "evaluates a number just below the largest accepted one" do
+      expect(evaluator.evaluate("999999999999999")).to eq(999_999_999_999_999)
+    end
+
+    it "evaluates a number just above the smallest accepted one" do
+      expect(evaluator.evaluate("0.000000000000001 * 1000000000000")).to eq(0)
+    end
+
+    it "evaluates scientific notation inside the accepted range" do
+      expect(evaluator.evaluate("1e3 + rent")).to eq(2000)
+    end
+
+    it "evaluates zero" do
+      expect(evaluator.evaluate("0")).to eq(0)
+    end
+
+    it "evaluates zero written as a decimal" do
+      expect(evaluator.evaluate("0.0")).to eq(0)
+    end
+
+    it "evaluates a rounded amount" do
+      expect(evaluator.evaluate("ROUND(rent * prorata, 2)")).to eq(BigDecimal("516.13"))
+    end
+
+    it "evaluates a rounded amount to a negative precision" do
+      expect(evaluator.evaluate("ROUND(rent * prorata, -2)")).to eq(500)
+    end
+
+    it "evaluates a formula of exactly 1000 characters", :aggregate_failures do
+      expression = "#{'1+' * 499}1".ljust(1000)
+      expect(expression.length).to eq(1000)
+      expect(evaluator.evaluate(expression)).to eq(500)
     end
   end
 

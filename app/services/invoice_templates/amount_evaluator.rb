@@ -8,13 +8,25 @@ module InvoiceTemplates
   class AmountEvaluator
     AMOUNT_DECIMAL_PLACES = 2 # not configurable: currency precision for line-item amounts
 
-    # Rounding precision accepted by ROUNDUP/ROUNDDOWN in an amount formula.
-    # Amounts are rounded to currency precision, so a precision outside this
-    # range is rejected instead of being applied.
+    # Rounding precision accepted by the rounding functions in an amount
+    # formula. Amounts are rounded to currency precision, so a precision
+    # outside this range is rejected instead of being applied.
     MAX_ROUNDING_PRECISION = 12
 
     # Dentaku functions that round, and whose precision we bound.
-    ROUNDING_FUNCTIONS = %w[ROUNDUP ROUNDDOWN].freeze
+    ROUNDING_FUNCTIONS = %w[ROUND ROUNDUP ROUNDDOWN].freeze
+
+    # Longest amount formula accepted.
+    MAX_EXPRESSION_LENGTH = 1_000
+
+    # Largest number an amount formula may contain.
+    LITERAL_LIMIT = 10**15
+
+    # Smallest non-zero number an amount formula may contain.
+    SMALLEST_LITERAL = BigDecimal("1e-15")
+
+    # Operators that have no meaning in an amount formula.
+    UNSUPPORTED_OPERATORS = { pow: "^", bitshiftleft: "<<", bitshiftright: ">>" }.freeze
 
     def initialize(variables)
       @variables = variables
@@ -22,6 +34,7 @@ module InvoiceTemplates
     end
 
     def evaluate(expression)
+      self.class.check_expression!(expression)
       result = @calculator.evaluate!(expression, @variables)
       raise EvaluationError, "did not evaluate to a number" unless result.is_a?(Numeric)
 
@@ -62,6 +75,57 @@ module InvoiceTemplates
       end
     end
     private_class_method :bounded_rounding
+
+    # Checks an amount expression against the accepted limits, before Dentaku
+    # evaluates it. Raises EvaluationError when the expression is outside
+    # them.
+    #
+    # The check reads the expression's tokens instead of computing anything,
+    # so it stays fast on any input and never evaluates a value itself.
+    def self.check_expression!(expression)
+      text = expression.to_s
+      check_length!(text)
+      check_tokens!(Dentaku::Tokenizer.new.tokenize(text, raw_date_literals: true))
+      nil
+    rescue EvaluationError
+      raise
+    rescue StandardError
+      raise EvaluationError, "is not a valid expression"
+    end
+
+    # Checks that the formula is not longer than the accepted limit.
+    def self.check_length!(text)
+      return unless text.length > MAX_EXPRESSION_LENGTH
+
+      raise EvaluationError, "is longer than #{MAX_EXPRESSION_LENGTH} characters"
+    end
+    private_class_method :check_length!
+
+    # Checks every token of the formula: the operators it may use, and the
+    # numbers it may contain.
+    def self.check_tokens!(tokens)
+      tokens.each do |token|
+        if token.operator? && UNSUPPORTED_OPERATORS.key?(token.value)
+          raise EvaluationError, "uses an unsupported operator: #{UNSUPPORTED_OPERATORS[token.value]}"
+        end
+
+        check_literal!(token.value) if token.category == :numeric
+      end
+    end
+    private_class_method :check_tokens!
+
+    # Checks that a number written in the formula is inside the accepted
+    # range. Zero is accepted, so a formula can use it freely.
+    def self.check_literal!(value)
+      return if value.zero?
+
+      magnitude = value.abs
+      return if magnitude >= SMALLEST_LITERAL && magnitude < LITERAL_LIMIT
+
+      raise EvaluationError,
+            "uses a number outside the accepted range (0.000000000000001 to 999999999999999)"
+    end
+    private_class_method :check_literal!
 
     # Identifiers referenced by the expression that are not Context variables.
     # Raises EvaluationError when the expression cannot be parsed.
