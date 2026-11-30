@@ -111,6 +111,9 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
     rejected = {
       "the exponent operator" => ["10 ^ 100000000", "rent * 10 ^ 100000000", "0.5 ^ 100000000", "2 ^ 0.5"],
       "the shift operators" => ["1 << 100000000", "1 >> -100000000"],
+      "an operator that is not documented" => ["5 % 2", "5 & 3", "5 | 3"],
+      "a comparison" => ["rent > 100", "rent = 100", "rent != 100"],
+      "a logical operator" => ["rent AND 1", "true OR rent", "NOT rent"],
       "a ROUND precision outside the accepted range" => ["ROUND(n, 1e100000000)", "ROUND(n, 13)", "ROUND(n, -13)"],
       "a number of 10^15 or more" => ["1000000000000000", "1e15", "ROUNDUP(1e100000000, 0)",
                                       "ROUND(1e100000000)", "LEN(LEFT(\"ab\", 1e100000000))",
@@ -131,7 +134,9 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
                  "ABS(\"1e100000000\")",
                  "ROUNDUP(\"500\", 0)",
                  "LEN(\"abc\")"],
-      "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"]
+      "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"],
+      "a boolean" => ["true"],
+      "a date" => ["2026-11-01"]
     }
 
     rejected.each do |reason, expressions|
@@ -156,6 +161,30 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
     it "names the function that is not documented" do
       expect { described_class.check_expression!("MIN(rent, 1)") }
         .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported function: MIN")
+    end
+
+    it "names the operator that is not documented" do
+      expect { described_class.check_expression!("rent % 2") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported operator: %")
+    end
+
+    it "names a comparison that is not supported" do
+      expect { described_class.check_expression!("rent > 100") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "uses an unsupported operator: >")
+    end
+
+    it "rejects a rounding precision that is written as a constant" do
+      expect { described_class.check_expression!("ROUND(rent, 13)") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "rounding precision must be between -12 and 12")
+    end
+
+    it "rejects a rounding precision that is written as a negative constant" do
+      expect { described_class.check_expression!("ROUNDUP(rent, -13)") }
+        .to raise_error(InvoiceTemplates::EvaluationError, "rounding precision must be between -12 and 12")
+    end
+
+    it "accepts a rounding precision that is written as a constant inside the accepted range" do
+      expect { described_class.check_expression!("ROUND(rent, 12)") }.not_to raise_error
     end
 
     it "rejects a computed number that is too large to round" do
@@ -202,6 +231,18 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
 
     it "evaluates a rounded amount with a fractional precision" do
       expect(evaluator.evaluate("ROUND(rent * prorata, 2.9)")).to eq(BigDecimal("516.13"))
+    end
+
+    it "evaluates a negated amount" do
+      expect(evaluator.evaluate("-rent")).to eq(-1000)
+    end
+
+    it "evaluates a rounded amount with the largest accepted precision" do
+      expect(evaluator.evaluate("ROUND(rent, 12)")).to eq(1000)
+    end
+
+    it "evaluates a rounded amount whose precision is written as a constant" do
+      expect(evaluator.evaluate("ROUND(ROUND(rent * prorata, 2), 2)")).to eq(BigDecimal("516.13"))
     end
   end
 

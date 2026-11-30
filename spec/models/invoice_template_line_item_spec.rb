@@ -58,6 +58,18 @@ RSpec.describe InvoiceTemplateLineItem do
       expect(line_item.errors[:amount_expression]).to include("uses an unsupported operator: ^")
     end
 
+    it "rejects an operator that is not documented", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "rent % 2")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("uses an unsupported operator: %")
+    end
+
+    it "rejects a rounding precision outside the accepted range", :aggregate_failures do
+      line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, 13)")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount_expression]).to include("rounding precision must be between -12 and 12")
+    end
+
     it "rejects a number outside the accepted range", :aggregate_failures do
       line_item = build(:invoice_template_line_item, amount_expression: "rent * 1e15")
       expect(line_item).not_to be_valid
@@ -85,6 +97,11 @@ RSpec.describe InvoiceTemplateLineItem do
 
     it "accepts a formula inside the limits" do
       line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, 2)")
+      expect(line_item).to be_valid
+    end
+
+    it "accepts a rounding precision inside the accepted range" do
+      line_item = build(:invoice_template_line_item, amount_expression: "ROUND(rent, 12)")
       expect(line_item).to be_valid
     end
 
