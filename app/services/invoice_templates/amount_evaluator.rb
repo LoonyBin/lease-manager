@@ -110,9 +110,21 @@ module InvoiceTemplates
         end
 
         check_literal!(token.value) if token.category == :numeric
+        check_text_number!(token.value) if token.category == :string
       end
     end
     private_class_method :check_tokens!
+
+    # Checks a number written as text. Dentaku turns text that names a number
+    # into a number when it uses it as one, so such text is checked like a
+    # number written directly. Text that is not a number is left alone.
+    def self.check_text_number!(value)
+      number = Dentaku::NumericParser.parse_string(value)
+      return if number.nil?
+
+      check_literal!(number)
+    end
+    private_class_method :check_text_number!
 
     # Checks that a number written in the formula is inside the accepted
     # range. Zero is accepted, so a formula can use it freely.

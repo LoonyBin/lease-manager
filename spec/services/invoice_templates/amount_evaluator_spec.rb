@@ -115,6 +115,13 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
       "a number of 10^15 or more" => ["1000000000000000", "1e15", "ROUNDUP(1e100000000, 0)",
                                       "ROUND(1e100000000)", "LEN(LEFT(\"ab\", 1e100000000))",
                                       "invoice_date + 1e100000000", "1e100000000 + 1"],
+      "a number written as text outside the accepted range" => ["ROUNDUP(\"1e100000000\", 0)",
+                                                                "ROUND(\"1e100000000\", 0)",
+                                                                "ROUNDDOWN(\"1e100000000\", 0)",
+                                                                "LEFT(\"ab\", \"1e100000000\")",
+                                                                "MID(\"ab\", \"1e100000000\", 1)",
+                                                                "ROUNDUP(\"1000000000000000\", 0)",
+                                                                "ABS(\"1e100000000\")"],
       "a non-zero number below 0.000000000000001" => ["0.0000000000000001", "1e-100000000 + 1"]
     }
 
@@ -171,6 +178,14 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
       expression = "#{'1+' * 499}1".ljust(1000)
       expect(expression.length).to eq(1000)
       expect(evaluator.evaluate(expression)).to eq(500)
+    end
+
+    it "evaluates a number written as text inside the accepted range" do
+      expect(evaluator.evaluate('ROUNDUP("500", 0)')).to eq(500)
+    end
+
+    it "keeps text that is not a number" do
+      expect(evaluator.evaluate('LEN("abc")')).to eq(3)
     end
   end
 
