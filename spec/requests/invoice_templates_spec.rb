@@ -15,6 +15,13 @@ RSpec.describe "InvoiceTemplates" do
                                                             tax_rate: 0, category: "maintenance" } } } }
   end
 
+  # The template parameters to preview, with the given amount expression.
+  def preview_params(amount_expression)
+    valid_params.deep_merge(invoice_template: {
+                              line_items_attributes: { "0" => { amount_expression: amount_expression } }
+                            })
+  end
+
   describe "GET /leases/:lease_id/invoice_templates/new" do
     it "returns http success" do
       get new_lease_invoice_template_path(lease)
@@ -99,11 +106,16 @@ RSpec.describe "InvoiceTemplates" do
     end
 
     it "shows validation errors for unknown variables" do
-      params = valid_params.deep_merge(invoice_template: {
-                                         line_items_attributes: { "0" => { amount_expression: "rennt" } }
-                                       })
-      post preview_lease_invoice_templates_path(lease), params: params.merge(preview_month: lease.start_date.iso8601)
+      post preview_lease_invoice_templates_path(lease),
+           params: preview_params("rennt").merge(preview_month: lease.start_date.iso8601)
       expect(response.body).to include("references unknown variables: rennt")
+    end
+
+    it "shows a validation error for a formula outside the limits", :aggregate_failures do
+      post preview_lease_invoice_templates_path(lease),
+           params: preview_params("10 ^ 100000000").merge(preview_month: lease.start_date.iso8601)
+      expect(response.body).to include("amount expression uses an unsupported operator: ^")
+      expect(response.body).not_to include("Invoice date:")
     end
 
     it "reports months outside the generation window" do

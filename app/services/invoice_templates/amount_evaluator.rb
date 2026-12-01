@@ -5,16 +5,23 @@ module InvoiceTemplates
 
   # Evaluates a line-item amount expression (arithmetic over Context variables)
   # safely via Dentaku. Amounts are rounded to currency precision.
+  #
+  # The rules an expression must satisfy live in AmountFormula.
   class AmountEvaluator
     AMOUNT_DECIMAL_PLACES = 2 # not configurable: currency precision for line-item amounts
 
-    # Rounding precision accepted by ROUNDUP/ROUNDDOWN in an amount formula.
-    # Amounts are rounded to currency precision, so a precision outside this
-    # range is rejected instead of being applied.
-    MAX_ROUNDING_PRECISION = 12
+    # Dentaku functions that round, and whose precision we bound. Every
+    # supported function rounds.
+    ROUNDING_FUNCTIONS = AmountFormula::SUPPORTED_FUNCTIONS
 
-    # Dentaku functions that round, and whose precision we bound.
-    ROUNDING_FUNCTIONS = %w[ROUNDUP ROUNDDOWN].freeze
+    # Largest number the rounding functions may round. A formula can compute
+    # a number, and the computed number is checked too.
+    MAX_ROUNDING_ARGUMENT = AmountFormula::LITERAL_LIMIT**2
+
+    # Message for a computed number that is too large to round. It is a
+    # different limit from the range a formula may write a number in, so it
+    # has its own message.
+    TOO_LARGE_TO_ROUND_MESSAGE = "uses a number that is too large to round (must be below 1e30)"
 
     def initialize(variables)
       @variables = variables
@@ -22,6 +29,7 @@ module InvoiceTemplates
     end
 
     def evaluate(expression)
+      self.class.check_expression!(expression)
       result = @calculator.evaluate!(expression, @variables)
       raise EvaluationError, "did not evaluate to a number" unless result.is_a?(Numeric)
 
@@ -43,25 +51,12 @@ module InvoiceTemplates
       calculator
     end
 
-    # Wraps Dentaku's own rounding function: the precision is checked before
-    # any rounding happens, and everything else is left to Dentaku unchanged.
-    def self.bounded_rounding(name)
-      implementation = Dentaku::AST::Function.get(name).implementation
-
-      lambda do |numeric, precision = 0|
-        precision = Dentaku::NumericParser.ensure_numeric!(precision || 0)
-        # The precision is compared as a number, before it is truncated to an
-        # integer, so a precision written in scientific notation is rejected
-        # like any other out-of-range value.
-        unless precision.abs <= MAX_ROUNDING_PRECISION
-          raise EvaluationError,
-                "rounding precision must be between -#{MAX_ROUNDING_PRECISION} and #{MAX_ROUNDING_PRECISION}"
-        end
-
-        implementation.call(numeric, precision.to_i)
-      end
+    # Checks an amount expression against the accepted limits, before Dentaku
+    # evaluates it. Raises EvaluationError when the expression is outside
+    # them.
+    def self.check_expression!(expression)
+      AmountFormula.check!(expression)
     end
-    private_class_method :bounded_rounding
 
     # Identifiers referenced by the expression that are not Context variables.
     # Raises EvaluationError when the expression cannot be parsed.
@@ -77,5 +72,31 @@ module InvoiceTemplates
     rescue StandardError => e
       raise EvaluationError, e.message
     end
+
+    # Wraps Dentaku's own rounding function: the precision is checked before
+    # any rounding happens, and everything else is left to Dentaku unchanged.
+    def self.bounded_rounding(name)
+      implementation = Dentaku::AST::Function.get(name).implementation
+
+      lambda do |numeric, precision = 0|
+        numeric = Dentaku::NumericParser.ensure_numeric!(numeric)
+        precision = Dentaku::NumericParser.ensure_numeric!(precision || 0)
+        check_rounding_argument!(numeric)
+        AmountFormula.check_rounding_precision!(precision)
+
+        implementation.call(numeric, precision.to_i)
+      end
+    end
+
+    # Checks that the number that is rounded is not too large. The number is
+    # compared as a number, before it is rounded, so a computed number that is
+    # too large is rejected instead of being rounded.
+    def self.check_rounding_argument!(numeric)
+      return if numeric.abs < MAX_ROUNDING_ARGUMENT
+
+      raise EvaluationError, TOO_LARGE_TO_ROUND_MESSAGE
+    end
+
+    private_class_method :bounded_rounding, :check_rounding_argument!
   end
 end
