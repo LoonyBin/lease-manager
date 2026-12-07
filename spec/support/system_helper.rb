@@ -4,11 +4,11 @@ require "capybara/cuprite"
 
 # Headless Chrome for browser-level layout specs. Test group only; production
 # images exclude it. A missing Chrome fails the spec rather than skipping it.
+# Ferrum 1.0 dropped :protocol_timeout; :timeout now covers a whole call.
 CUPRITE_OPTIONS = {
   headless: true,
   process_timeout: 60,
   timeout: 30,
-  protocol_timeout: 60,
   browser_options: { "no-sandbox" => nil, "disable-gpu" => nil }
 }.freeze
 
