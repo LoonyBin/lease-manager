@@ -560,6 +560,21 @@ RSpec.describe "Leases" do
         expect(lease.reload.rent_amount).to eq(2000)
       end
 
+      it "offers only the tenants the user can see on the new lease form", :aggregate_failures do
+        visible = visible_tenant
+        hidden = foreign_tenant
+        get new_lease_path
+        expect(response.body).to include(CGI.escapeHTML(visible.name))
+        expect(response.body).not_to include(CGI.escapeHTML(hidden.name))
+      end
+
+      it "offers only the tenants the user can see on the edit lease form", :aggregate_failures do
+        lease = own_lease
+        hidden = foreign_tenant
+        get edit_lease_path(lease)
+        expect(response.body).to include(CGI.escapeHTML(lease.tenant.name))
+        expect(response.body).not_to include(CGI.escapeHTML(hidden.name))
+      end
     end
 
     describe "renewal links" do
