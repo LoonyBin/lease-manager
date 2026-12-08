@@ -61,6 +61,14 @@ RSpec.describe "Properties" do
       get edit_property_path(property)
       expect(response).to have_http_status(:success)
     end
+
+    it "offers every owner to an admin", :aggregate_failures do
+      unrelated_owner = create(:owner, name: "Unrelated Owner")
+
+      get edit_property_path(property)
+
+      expect(response.body).to include(CGI.escapeHTML(unrelated_owner.name))
+    end
   end
 
   describe "PATCH /properties/:id" do
@@ -175,6 +183,13 @@ RSpec.describe "Properties" do
 
       expect(response).to redirect_to(property_path(property))
       expect(property.reload.name).to eq("Renamed Villa")
+    end
+
+    it "offers only the owners the user manages on the edit form", :aggregate_failures do
+      get edit_property_path(property)
+
+      expect(response.body).to include(CGI.escapeHTML(managed_owners.second.name))
+      expect(response.body).not_to include(CGI.escapeHTML(landlord_lease.property.owner.name))
     end
   end
 

@@ -7,6 +7,9 @@ RSpec.describe "properties/new" do
 
   before do
     assign(:property, Property.new)
+    without_partial_double_verification do
+      allow(view).to receive(:selectable_owners).and_return(Owner.all)
+    end
     render
   end
 
