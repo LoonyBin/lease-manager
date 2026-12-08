@@ -242,7 +242,10 @@ RSpec.describe "Leases" do
     end
 
     describe "POST /leases" do
-      let(:tenant) { create(:tenant) }
+      # A tenant the owner can see: it is already on a lease of one of their
+      # properties, on a second property so the owned property keeps its
+      # capacity for the lease being created.
+      let(:tenant) { create(:lease, property: create(:property, owner: owner)).tenant }
       let(:valid_lease_params) do
         {
           property_id: owned_property.id,
@@ -258,8 +261,10 @@ RSpec.describe "Leases" do
       end
 
       it "creates a lease on an owned property" do
+        params = { lease: valid_lease_params }
+
         expect do
-          post leases_path, params: { lease: valid_lease_params }
+          post leases_path, params: params
         end.to change(Lease, :count).by(1)
       end
 
@@ -455,6 +460,106 @@ RSpec.describe "Leases" do
         expect(response).to redirect_to(lease_path(own_lease))
         expect(own_lease.reload.property_id).to eq(second_owned_property.id)
       end
+    end
+
+    describe "choosing a tenant" do
+      # Methods, not lets, to stay under RSpec/MultipleMemoizedHelpers.
+      def visible_tenant
+        @visible_tenant ||= create(:lease, property: create(:property, owner: owner)).tenant
+      end
+
+      # A tenant of another owner: the owner cannot see it.
+      def foreign_tenant
+        @foreign_tenant ||= create(:lease).tenant
+      end
+
+      def own_lease
+        @own_lease ||= create(:lease, property: owned_property)
+      end
+
+      def token_headers
+        { "Authorization" => "Bearer #{create(:api_token, user: normal_user).plaintext_token}" }
+      end
+
+      def lease_params_for(tenant_id)
+        {
+          property_id: owned_property.id, tenant_id: tenant_id, start_date: "2025-01-01",
+          duration_months: 12, rent_amount: 1000, security_deposit_value: 2,
+          enhancement_period_months: 12, enhancement_amount: "5.0", enhancement_type: "percentage"
+        }
+      end
+
+      it "refuses to create a lease with a tenant the user cannot see", :aggregate_failures do
+        params = { lease: lease_params_for(foreign_tenant.id) }
+        expect { post leases_path, params: params }.not_to change(Lease, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Tenant must exist")
+      end
+
+      it "keeps the tenant the user cannot see out of reach", :aggregate_failures do
+        post leases_path, params: { lease: lease_params_for(foreign_tenant.id) }
+
+        get tenant_path(foreign_tenant)
+        expect(response).to redirect_to(root_path)
+      end
+
+      it "refuses to create a lease with a tenant the user cannot see over the API", :aggregate_failures do
+        params = { lease: lease_params_for(foreign_tenant.id) }
+        expect { post leases_path(format: :json), params: params, headers: token_headers }
+          .not_to change(Lease, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq("errors" => { "tenant" => ["must exist"] })
+      end
+
+      it "gives the same answer for a tenant that does not exist", :aggregate_failures do
+        missing_tenant_id = Tenant.maximum(:id).to_i + 1
+
+        post leases_path(format: :json), params: { lease: lease_params_for(missing_tenant_id) },
+                                         headers: token_headers
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq("errors" => { "tenant" => ["must exist"] })
+      end
+
+      it "creates a lease with a tenant the user can see" do
+        params = { lease: lease_params_for(visible_tenant.id) }
+        expect { post leases_path, params: params }.to change(Lease, :count).by(1)
+      end
+
+      it "refuses to move a lease to a tenant the user cannot see", :aggregate_failures do
+        lease = own_lease
+
+        patch lease_path(lease), params: { lease: { tenant_id: foreign_tenant.id } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(lease.reload.tenant_id).not_to eq(foreign_tenant.id)
+      end
+
+      it "refuses to move a lease to a tenant the user cannot see over the API", :aggregate_failures do
+        lease = own_lease
+        patch lease_path(lease, format: :json), params: { lease: { tenant_id: foreign_tenant.id } },
+                                                headers: token_headers
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(lease.reload.tenant_id).not_to eq(foreign_tenant.id)
+      end
+
+      it "moves a lease to a tenant the user can see" do
+        lease = own_lease
+
+        patch lease_path(lease), params: { lease: { tenant_id: visible_tenant.id } }
+
+        expect(lease.reload.tenant_id).to eq(visible_tenant.id)
+      end
+
+      it "still updates the other fields of a lease", :aggregate_failures do
+        lease = own_lease
+        patch lease_path(lease), params: { lease: { rent_amount: 2000 } }
+
+        expect(response).to redirect_to(lease_path(lease))
+        expect(lease.reload.rent_amount).to eq(2000)
+      end
+
     end
 
     describe "renewal links" do

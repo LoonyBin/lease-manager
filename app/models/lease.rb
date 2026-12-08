@@ -10,6 +10,7 @@ class Lease < ApplicationRecord
   # an unknown property id (which comes from belongs_to, below). Otherwise the
   # two answers would differ in the order of their keys.
   include Lease::AllowedProperties
+  include Lease::AllowedChoices
 
   VALID_STATUSES = %w[active expired terminated upcoming archived].freeze
 
@@ -105,9 +106,7 @@ class Lease < ApplicationRecord
     errors.add(:terminated_on, "must be after the start date")
   end
 
-  def to_s
-    "#{property.name}/#{start_date}(#{tenant.name})"
-  end
+  def to_s = "#{property.name}/#{start_date}(#{tenant.name})"
 
   private
 
