@@ -26,6 +26,7 @@ class PropertiesController < ApplicationController
   def create
     @property = Property.new(property_params)
     authorize @property
+    @property.selectable_owners = selectable_owners
 
     if @property.save
       respond_created(@property) { redirect_to @property, notice: t(".success") }
@@ -37,6 +38,7 @@ class PropertiesController < ApplicationController
   def update
     @property = Property.find(params.expect(:id))
     authorize @property
+    @property.selectable_owners = selectable_owners
     if @property.update(property_params)
       respond_updated(@property) { redirect_to @property, notice: t(".success") }
     else
@@ -52,6 +54,12 @@ class PropertiesController < ApplicationController
   end
 
   private
+
+  # The owners the acting user may choose for a property.
+  def selectable_owners
+    @selectable_owners ||= policy_scope(Owner, policy_scope_class: OwnerPolicy::ManagedScope)
+  end
+  helper_method :selectable_owners
 
   def property_params
     params.expect(property: %i[name address owner_id capacity unit])

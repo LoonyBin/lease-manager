@@ -54,4 +54,20 @@ class OwnerPolicy < ApplicationPolicy
            .select(:id)
     end
   end
+
+  # The owners the user manages. Unlike Scope this leaves out owners the user
+  # can only see as a tenant, so it is safe to offer as a choice.
+  class ManagedScope < Scope
+    def resolve
+      return scope.all if user.admin?
+
+      scope.where(id: managed_ids)
+    end
+
+    private
+
+    def managed_ids
+      user.owners.select(:id)
+    end
+  end
 end

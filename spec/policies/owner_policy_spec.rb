@@ -98,4 +98,46 @@ RSpec.describe OwnerPolicy do
       end
     end
   end
+
+  describe "ManagedScope" do
+    subject(:scope) { described_class::ManagedScope.new(user, Owner).resolve }
+
+    let!(:managed_owner) { create(:owner, name: "Managed Owner") }
+    let!(:leased_owner) { create(:owner, name: "Leased Owner") }
+    let!(:unrelated_owner) { create(:owner, name: "Unrelated Owner") }
+    let(:user) { create(:user) }
+
+    context "when user is admin" do
+      let(:user) { create(:user, :admin) }
+
+      it "includes all owners" do
+        expect(scope).to include(managed_owner, leased_owner, unrelated_owner)
+      end
+    end
+
+    context "when user manages owner" do
+      before { create(:user_association, user: user, associable: managed_owner) }
+
+      it "includes managed owner" do
+        expect(scope).to include(managed_owner)
+      end
+
+      it "excludes others" do
+        expect(scope).not_to include(leased_owner, unrelated_owner)
+      end
+    end
+
+    context "when user is tenant of owner" do
+      before do
+        tenant = create(:tenant)
+        property = create(:property, owner: leased_owner)
+        create(:user_association, user: user, associable: tenant)
+        create(:lease, tenant: tenant, property: property)
+      end
+
+      it "excludes the owner the user only sees as a tenant" do
+        expect(scope).not_to include(leased_owner)
+      end
+    end
+  end
 end
