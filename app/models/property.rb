@@ -5,9 +5,15 @@ class Property < ApplicationRecord
 
   has_many :leases, dependent: :destroy
 
+  # When the controller sets the owners the acting user may choose, a new or
+  # changed owner must be one of them; unknown and unavailable owners get the
+  # same error.
+  attr_accessor :selectable_owners
+
   validates :name, presence: true
   validates :capacity, presence: true, numericality: { greater_than: 0, only_integer: true }
   validates :unit, presence: true
+  validate :owner_is_selectable
 
   # Ransack allowlist — keep in sync with app/views/properties/_search.html.haml and _sort.html.haml.
   # owner_id serves owners/show's "View all" link. No searchable associations.
@@ -30,6 +36,15 @@ class Property < ApplicationRecord
   end
 
   private
+
+  def owner_is_selectable
+    return if selectable_owners.nil?
+    return unless new_record? || will_save_change_to_owner_id?
+    return if owner_id.blank? || owner.nil?
+    return if selectable_owners.exists?(id: owner_id)
+
+    errors.add(:owner, :blank, message: :required)
+  end
 
   def simple_available_capacity(date)
     total_leased = quantity_leased_at(date)

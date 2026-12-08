@@ -103,6 +103,81 @@ RSpec.describe "Properties" do
     end
   end
 
+  describe "changing a property's owner as an owner's user" do
+    let(:owner_user) { create(:user) }
+    let(:managed_owners) do
+      owners = create_list(:owner, 2)
+      owners[0].update!(name: "Managed Owner")
+      owners[1].update!(name: "Second Managed Owner")
+      owners
+    end
+    let(:property) { create(:property, owner: managed_owners.first) }
+    let(:foreign_owner) { create(:owner, name: "Foreign Owner") }
+    let(:landlord_lease) { create(:lease) }
+
+    before do
+      managed_owners.each do |owner|
+        create(:user_association, user: owner_user, associable: owner)
+      end
+      create(:user_association, user: owner_user, associable: landlord_lease.tenant)
+      landlord_lease.property.owner.update!(name: "Landlord Owner")
+      sign_in_as(owner_user)
+    end
+
+    def owner_user_token_headers
+      token = create(:api_token, user: owner_user)
+      { "Authorization" => "Bearer #{token.plaintext_token}" }
+    end
+
+    it "refuses an owner the user does not manage", :aggregate_failures do
+      patch property_path(property), params: { property: { owner_id: foreign_owner.id } }
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("Owner must exist")
+      expect(property.reload.owner_id).to eq(managed_owners.first.id)
+    end
+
+    it "refuses an owner the user only sees as a tenant", :aggregate_failures do
+      patch property_path(property), params: { property: { owner_id: landlord_lease.property.owner_id } }
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("Owner must exist")
+      expect(property.reload.owner_id).to eq(managed_owners.first.id)
+    end
+
+    it "refuses an owner the user does not manage over JSON", :aggregate_failures do
+      patch property_path(property, format: :json),
+            params: { property: { owner_id: foreign_owner.id } },
+            headers: owner_user_token_headers
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body).to eq("errors" => { "owner" => ["must exist"] })
+    end
+
+    it "gives the same JSON error for an unknown owner as for an unavailable one", :aggregate_failures do
+      patch property_path(property, format: :json),
+            params: { property: { owner_id: Owner.maximum(:id).to_i + 1 } },
+            headers: owner_user_token_headers
+
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body).to eq("errors" => { "owner" => ["must exist"] })
+    end
+
+    it "accepts another owner the same user manages", :aggregate_failures do
+      patch property_path(property), params: { property: { owner_id: managed_owners.second.id } }
+
+      expect(response).to redirect_to(property_path(property))
+      expect(property.reload.owner_id).to eq(managed_owners.second.id)
+    end
+
+    it "still accepts changes to the other fields", :aggregate_failures do
+      patch property_path(property), params: { property: { name: "Renamed Villa" } }
+
+      expect(response).to redirect_to(property_path(property))
+      expect(property.reload.name).to eq("Renamed Villa")
+    end
+  end
+
   describe "JSON via API token" do
     it_behaves_like "serves JSON with a valid API token" do
       let(:json_path) { properties_path(format: :json) }

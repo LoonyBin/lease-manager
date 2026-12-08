@@ -16,6 +16,38 @@ RSpec.describe Property do
     it { is_expected.to validate_presence_of(:unit) }
   end
 
+  describe "allowed owner choices" do
+    it "refuses an owner outside the allowed choices", :aggregate_failures do
+      property = build(:property, owner: create(:owner))
+      property.selectable_owners = Owner.none
+
+      expect(property).not_to be_valid
+      expect(property.errors[:owner]).to eq(["must exist"])
+    end
+
+    it "accepts an owner inside the allowed choices" do
+      owner = create(:owner)
+      property = build(:property, owner: owner)
+      property.selectable_owners = Owner.where(id: owner.id)
+
+      expect(property).to be_valid
+    end
+
+    it "does not limit the owner when no choices are set" do
+      property = build(:property, owner: create(:owner))
+
+      expect(property).to be_valid
+    end
+
+    it "leaves a property valid when only another field changes" do
+      property = create(:property, owner: create(:owner))
+      property.selectable_owners = Owner.none
+      property.name = "Renamed"
+
+      expect(property).to be_valid
+    end
+  end
+
   describe "#available_capacity" do
     let(:property) { create(:property, capacity: 10) }
 
