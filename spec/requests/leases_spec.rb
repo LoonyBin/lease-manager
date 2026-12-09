@@ -421,6 +421,10 @@ RSpec.describe "Leases" do
         patch_lease_over_json(own_lease, property_id: property_id, renewed_from_id: renewed_from_id)
       end
 
+      def json_body_with_quantity(property_id, quantity)
+        patch_lease_over_json(own_lease, property_id: property_id, quantity: quantity)
+      end
+
       it "gives a refused property the same JSON body as an unknown one when the renewal link does not exist",
          :aggregate_failures do
         refused_body = json_body_for(foreign_property.id, 987_654_321)
@@ -433,6 +437,14 @@ RSpec.describe "Leases" do
          :aggregate_failures do
         refused_body = json_body_for(foreign_property.id, own_lease.id)
         unknown_body = json_body_for(Property.maximum(:id).to_i + 1, own_lease.id)
+
+        expect(refused_body).to eq(unknown_body)
+      end
+
+      it "gives a refused property the same JSON body as an unknown one when the quantity is invalid",
+         :aggregate_failures do
+        refused_body = json_body_with_quantity(foreign_property.id, 0)
+        unknown_body = json_body_with_quantity(Property.maximum(:id).to_i + 1, 0)
 
         expect(refused_body).to eq(unknown_body)
       end

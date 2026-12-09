@@ -3,9 +3,13 @@
 class Lease < ApplicationRecord
   include Lease::RentCalculation
   include Lease::Renewable
-  include Lease::AllowedProperties
   include Lease::CapacityCheck
   include Lease::Reminding
+  # Lease::AllowedProperties comes after every other validation so that its
+  # "property" error is added in the same place as the "must exist" error of
+  # an unknown property id (which comes from belongs_to, below). Otherwise the
+  # two answers would differ in the order of their keys.
+  include Lease::AllowedProperties
 
   VALID_STATUSES = %w[active expired terminated upcoming archived].freeze
 
