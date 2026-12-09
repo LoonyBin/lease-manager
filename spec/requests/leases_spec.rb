@@ -372,6 +372,9 @@ RSpec.describe "Leases" do
 
       def patch_lease_over_json(lease, attributes)
         patch lease_path(lease, format: :json), params: { lease: attributes }, headers: owner_token_headers
+        expect(response).to have_http_status(:unprocessable_content)
+
+        response.body
       end
 
       it "gives a refused property the same error when the lease is renewed", :aggregate_failures do
@@ -408,6 +411,30 @@ RSpec.describe "Leases" do
 
         expect_must_exist_json_error
         expect(own_lease.reload.property_id).to eq(owned_property.id)
+      end
+
+      # The JSON body of a refused property and of a property that does not
+      # exist must be the same, also when the request carries a renewal link
+      # that cannot be renewed. The bodies are compared as strings, so the
+      # order of the keys counts as well.
+      def json_body_for(property_id, renewed_from_id)
+        patch_lease_over_json(own_lease, property_id: property_id, renewed_from_id: renewed_from_id)
+      end
+
+      it "gives a refused property the same JSON body as an unknown one when the renewal link does not exist",
+         :aggregate_failures do
+        refused_body = json_body_for(foreign_property.id, 987_654_321)
+        unknown_body = json_body_for(Property.maximum(:id).to_i + 1, 987_654_321)
+
+        expect(refused_body).to eq(unknown_body)
+      end
+
+      it "gives a refused property the same JSON body as an unknown one when the renewal chain loops",
+         :aggregate_failures do
+        refused_body = json_body_for(foreign_property.id, own_lease.id)
+        unknown_body = json_body_for(Property.maximum(:id).to_i + 1, own_lease.id)
+
+        expect(refused_body).to eq(unknown_body)
       end
 
       it "accepts another property of an owner the user manages", :aggregate_failures do

@@ -53,13 +53,14 @@ class Lease
     # Whether this rule has something to say about the lease being saved.
     def renewal_rule_applies?
       return false unless renewed_from_id.present? || renewed_from.present?
-      return false unless new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
 
-      # A property the user may not choose is refused with the same error as
-      # a property that does not exist. This rule compares the owner of the
-      # property with the owner of the renewed lease, so it would depend on
-      # the property the user asked for. The refusal then must not.
-      property_selectable?
+      # The rule runs for every property, also for a property the user may
+      # not choose. A refused property is refused with the same error as a
+      # property that does not exist, so the answer must not depend on which
+      # of the two the user asked for. Only the comparison of the owners is
+      # made blind to a refused property (see same_owner?); the parts that
+      # do not look at the property run in both cases.
+      new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
     end
 
     # The other side of the same rule. The lease that is renewed has no
@@ -112,10 +113,15 @@ class Lease
       !renewal_chain_loops?
     end
 
+    # A property the user may not choose is refused with the same error as a
+    # property that does not exist. This comparison must not tell the two
+    # apart, so a property the user may not choose is treated as a missing
+    # one: the rule then says nothing about the owner of the property, and
+    # only about the renewed lease itself.
     def same_owner?
-      return true if property.blank?
+      return true if display_property.blank?
 
-      renewed_from.property&.owner_id == property.owner_id
+      renewed_from.property&.owner_id == display_property.owner_id
     end
 
     # Walks the renewal chain upwards. A chain that reaches this lease, or that

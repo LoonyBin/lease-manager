@@ -2,8 +2,8 @@
 
 class Lease < ApplicationRecord
   include Lease::RentCalculation
-  include Lease::AllowedProperties
   include Lease::Renewable
+  include Lease::AllowedProperties
   include Lease::CapacityCheck
   include Lease::Reminding
 
