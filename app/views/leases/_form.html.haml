@@ -9,7 +9,7 @@
 
   = f.grid_inputs do
     = f.association :property, presettable: true, collection: policy_scope(Property).order(:name)
-    = f.association :tenant
+    = f.association :tenant, collection: policy_scope(Tenant).order(:name)
 
     = f.input :quantity, hint: "Amount of property capacity to lease. Available: #{f.object.display_property&.available_capacity || 'N/A'}"
 

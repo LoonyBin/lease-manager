@@ -8,7 +8,9 @@ class Lease < ApplicationRecord
   # Lease::AllowedProperties comes after every other validation so that its
   # "property" error is added in the same place as the "must exist" error of
   # an unknown property id (which comes from belongs_to, below). Otherwise the
-  # two answers would differ in the order of their keys.
+  # two answers would differ in the order of their keys. The tenant concern
+  # below has the same requirement, so it must sit directly under the
+  # belongs_to declarations.
   include Lease::AllowedProperties
 
   VALID_STATUSES = %w[active expired terminated upcoming archived].freeze
@@ -54,6 +56,12 @@ class Lease < ApplicationRecord
 
   belongs_to :property
   belongs_to :tenant
+  # Lease::AllowedChoices comes directly below the belongs_to declarations, so
+  # that its "tenant" error is added in the same place as the "must exist"
+  # error of an unknown tenant id. Otherwise a tenant the user may not see and
+  # a tenant that does not exist would differ in the order of their keys.
+  include Lease::AllowedChoices
+
   has_many :invoices, dependent: :destroy
   has_many :invoice_templates, dependent: :destroy
   has_many :payments, dependent: :destroy
@@ -105,9 +113,7 @@ class Lease < ApplicationRecord
     errors.add(:terminated_on, "must be after the start date")
   end
 
-  def to_s
-    "#{property.name}/#{start_date}(#{tenant.name})"
-  end
+  def to_s = "#{property.name}/#{start_date}(#{tenant.name})"
 
   private
 

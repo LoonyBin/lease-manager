@@ -192,6 +192,38 @@ RSpec.describe Lease do
     end
   end
 
+  describe "allowed tenant choices" do
+    let(:tenant) { create(:tenant) }
+
+    it "rejects a tenant outside the choices the user may make", :aggregate_failures do
+      lease = build(:lease, tenant: tenant)
+      lease.selectable_tenants = Tenant.none
+
+      expect(lease).not_to be_valid
+      expect(lease.errors[:tenant]).to eq(["must exist"])
+    end
+
+    it "accepts any tenant when no choices are set" do
+      lease = build(:lease, tenant: tenant)
+
+      expect(lease).to be_valid
+    end
+
+    it "accepts a tenant inside the choices the user may make" do
+      lease = build(:lease, tenant: tenant)
+      lease.selectable_tenants = Tenant.where(id: tenant.id)
+
+      expect(lease).to be_valid
+    end
+
+    it "leaves a lease alone when its tenant did not change" do
+      lease = create(:lease, tenant: tenant)
+      lease.selectable_tenants = Tenant.none
+
+      expect(lease.update(rent_amount: 2000)).to be(true)
+    end
+  end
+
   describe "renewed_from validation" do
     let(:owner) { create(:owner) }
     let(:owned_property) { create(:property, owner: owner) }
