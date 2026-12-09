@@ -5,6 +5,11 @@ class Lease < ApplicationRecord
   include Lease::Renewable
   include Lease::CapacityCheck
   include Lease::Reminding
+  # Lease::AllowedProperties comes after every other validation so that its
+  # "property" error is added in the same place as the "must exist" error of
+  # an unknown property id (which comes from belongs_to, below). Otherwise the
+  # two answers would differ in the order of their keys.
+  include Lease::AllowedProperties
 
   VALID_STATUSES = %w[active expired terminated upcoming archived].freeze
 
@@ -83,9 +88,7 @@ class Lease < ApplicationRecord
     @near_due_balance ||= invoices.near_due.sum(:balance)
   end
 
-  def archived?
-    archived_at.present?
-  end
+  def archived? = archived_at.present?
 
   def end_date
     return terminated_on if terminated_on.present?
@@ -117,7 +120,11 @@ class Lease < ApplicationRecord
   def set_default_property_schedule
     return if property_schedule.present?
 
-    self.property_schedule = [property&.name, property&.address].compact_blank.join(", ")
+    # The default is built from the property the form may show, not from the
+    # property itself. A property the acting user may not choose is refused,
+    # so the schedule must not give away its name or its address either.
+    shown_property = display_property
+    self.property_schedule = [shown_property&.name, shown_property&.address].compact_blank.join(", ")
   end
 
   def handle_security_deposit_creation

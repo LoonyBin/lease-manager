@@ -43,12 +43,24 @@ class Lease
     # case, so the message never reveals whether a lease the user is not
     # allowed to see exists.
     def renewed_from_is_renewable
-      return unless renewed_from_id.present? || renewed_from.present?
-      return unless new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
+      return unless renewal_rule_applies?
 
       with_renewal_link_lock do
         errors.add(:renewed_from, "is not a lease that can be renewed") unless renewable_source?
       end
+    end
+
+    # Whether this rule has something to say about the lease being saved.
+    def renewal_rule_applies?
+      return false unless renewed_from_id.present? || renewed_from.present?
+
+      # The rule runs for every property, also for a property the user may
+      # not choose. A refused property is refused with the same error as a
+      # property that does not exist, so the answer must not depend on which
+      # of the two the user asked for. Only the comparison of the owners is
+      # made blind to a refused property (see same_owner?); the parts that
+      # do not look at the property run in both cases.
+      new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
     end
 
     # The other side of the same rule. The lease that is renewed has no
@@ -58,6 +70,10 @@ class Lease
     # while that lease exists.
     def renewals_of_this_lease_stay_within_owner
       return unless persisted? && will_save_change_to_property_id?
+      # A property the user may not choose is refused with the same error as
+      # a property that does not exist. This rule then adds nothing, so the
+      # refusal does not depend on the property the user asked for.
+      return unless property_selectable?
 
       with_renewal_link_lock do
         next if renewals_of_this_lease_share_owner?
@@ -97,10 +113,15 @@ class Lease
       !renewal_chain_loops?
     end
 
+    # A property the user may not choose is refused with the same error as a
+    # property that does not exist. This comparison must not tell the two
+    # apart, so a property the user may not choose is treated as a missing
+    # one: the rule then says nothing about the owner of the property, and
+    # only about the renewed lease itself.
     def same_owner?
-      return true if property.blank?
+      return true if display_property.blank?
 
-      renewed_from.property&.owner_id == property.owner_id
+      renewed_from.property&.owner_id == display_property.owner_id
     end
 
     # Walks the renewal chain upwards. A chain that reaches this lease, or that
