@@ -58,6 +58,10 @@ class Lease
     # while that lease exists.
     def renewals_of_this_lease_stay_within_owner
       return unless persisted? && will_save_change_to_property_id?
+      # A property the user may not choose is refused with the same error as
+      # a property that does not exist. This rule then adds nothing, so the
+      # refusal does not depend on the property the user asked for.
+      return unless property_selectable?
 
       with_renewal_link_lock do
         next if renewals_of_this_lease_share_owner?

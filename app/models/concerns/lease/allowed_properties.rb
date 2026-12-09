@@ -16,10 +16,17 @@ class Lease
     # move a lease to is not shown, so a refusal does not reveal that the
     # property exists or what its free capacity is.
     def display_property
-      return property if selectable_properties.nil? || property.nil?
-      return property if selectable_properties.exists?(id: property_id)
+      return property if property_selectable?
 
       nil
+    end
+
+    # Whether the property of this lease is one the acting user may choose.
+    # Without a set of choices nothing is limited.
+    def property_selectable?
+      return true if selectable_properties.nil? || property.nil?
+
+      selectable_properties.exists?(id: property_id)
     end
 
     included do
@@ -34,7 +41,7 @@ class Lease
       # An unknown property id already gets "must exist" from the belongs_to
       # validation; adding it again would repeat the message.
       return if property.nil?
-      return if selectable_properties.exists?(id: property_id)
+      return if property_selectable?
 
       errors.add(:property, :required)
     end

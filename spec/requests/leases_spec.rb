@@ -335,6 +335,19 @@ RSpec.describe "Leases" do
         expect(response.body).to include("Available: N/A")
       end
 
+      def patch_lease_over_json(lease, attributes)
+        patch lease_path(lease, format: :json), params: { lease: attributes }, headers: owner_token_headers
+      end
+
+      it "gives a refused property the same error when the lease is renewed", :aggregate_failures do
+        renewal = Lease.build_renewal(own_lease)
+        renewal.property = second_owned_property
+        renewal.save!
+        patch_lease_over_json(own_lease, property_id: foreign_property.id)
+
+        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+      end
+
       it "refuses a property of an owner the user does not manage over JSON", :aggregate_failures do
         patch lease_path(own_lease, format: :json),
               params: { lease: { property_id: foreign_property.id } },

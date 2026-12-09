@@ -183,6 +183,13 @@ RSpec.describe Lease do
 
       expect(lease.display_property).to eq(property)
     end
+
+    it "reports a property outside the choices as not selectable" do
+      lease = build(:lease, property: property)
+      lease.selectable_properties = Property.none
+
+      expect(lease.property_selectable?).to be(false)
+    end
   end
 
   describe "renewed_from validation" do
