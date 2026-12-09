@@ -29,12 +29,22 @@ module SimpleForm
     private
 
     def build_locked_association(association_name, foreign_key, options)
-      record = object.public_send(association_name)
+      record = display_record(association_name)
       display = resolve_display_value(record)
 
       readonly_opts = { as: :string, readonly: true, input_html: { value: display } }
       readonly_opts[:col] = options[:col] if options[:col]
       input(association_name, readonly_opts) + input(foreign_key, as: :hidden)
+    end
+
+    # The record to show for the association. A model may offer a
+    # "display_<association>" method to hide a record it must not reveal,
+    # for example a property the user is not allowed to move a lease to.
+    def display_record(association_name)
+      accessor = :"display_#{association_name}"
+      return object.public_send(accessor) if object.respond_to?(accessor)
+
+      object.public_send(association_name)
     end
 
     def resolve_display_value(record)

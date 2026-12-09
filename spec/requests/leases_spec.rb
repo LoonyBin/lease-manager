@@ -280,7 +280,7 @@ RSpec.describe "Leases" do
       end
 
       def foreign_property
-        @foreign_property ||= create(:property)
+        @foreign_property ||= create(:property, name: "Zebra Secret Tower")
       end
 
       # A property of another owner that the user can only see through a
@@ -289,6 +289,7 @@ RSpec.describe "Leases" do
         @landlord_property ||= begin
           lease = create(:lease)
           create(:user_association, user: normal_user, associable: lease.tenant)
+          lease.property.update!(name: "Ostrich Hidden Villa")
           lease.property
         end
       end
@@ -298,20 +299,40 @@ RSpec.describe "Leases" do
         { "Authorization" => "Bearer #{token.plaintext_token}" }
       end
 
+      # The refusal page must not tell the user whether the refused property
+      # exists, so it must not show its name or its free capacity.
+      def expect_refused_property_page(refused_property)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Property must exist")
+        expect(response.body).to include("Available: N/A")
+        expect_refused_property_not_shown(refused_property)
+      end
+
+      def expect_refused_property_not_shown(refused_property)
+        expect(response.body).not_to include(refused_property.name)
+        expect(response.body).not_to include("Available: #{refused_property.available_capacity}")
+      end
+
       it "refuses a property of an owner the user does not manage", :aggregate_failures do
         patch lease_path(own_lease), params: { lease: { property_id: foreign_property.id } }
 
-        expect(response).to have_http_status(:unprocessable_content)
-        expect(response.body).to include("Property must exist")
+        expect_refused_property_page(foreign_property)
         expect(own_lease.reload.property_id).to eq(owned_property.id)
       end
 
       it "refuses a property the user only sees through a tenant", :aggregate_failures do
         patch lease_path(own_lease), params: { lease: { property_id: landlord_property.id } }
 
+        expect_refused_property_page(landlord_property)
+        expect(own_lease.reload.property_id).to eq(owned_property.id)
+      end
+
+      it "gives an unknown property the same page as a refused one", :aggregate_failures do
+        patch lease_path(own_lease), params: { lease: { property_id: Property.maximum(:id).to_i + 1 } }
+
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.body).to include("Property must exist")
-        expect(own_lease.reload.property_id).to eq(owned_property.id)
+        expect(response.body).to include("Available: N/A")
       end
 
       it "refuses a property of an owner the user does not manage over JSON", :aggregate_failures do
@@ -319,8 +340,8 @@ RSpec.describe "Leases" do
               params: { lease: { property_id: foreign_property.id } },
               headers: owner_token_headers
 
-        expect(response).to have_http_status(:unprocessable_content)
         expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+        expect(own_lease.reload.property_id).to eq(owned_property.id)
       end
 
       it "gives the same JSON error for an unknown property as for an unavailable one", :aggregate_failures do
@@ -328,8 +349,8 @@ RSpec.describe "Leases" do
               params: { lease: { property_id: Property.maximum(:id).to_i + 1 } },
               headers: owner_token_headers
 
-        expect(response).to have_http_status(:unprocessable_content)
         expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+        expect(own_lease.reload.property_id).to eq(owned_property.id)
       end
 
       it "accepts another property of an owner the user manages", :aggregate_failures do

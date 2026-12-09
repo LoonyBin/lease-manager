@@ -163,6 +163,26 @@ RSpec.describe Lease do
 
       expect(lease.update(rent_amount: 2000)).to be(true)
     end
+
+    it "does not show a property outside the choices the user may make" do
+      lease = build(:lease, property: property)
+      lease.selectable_properties = Property.none
+
+      expect(lease.display_property).to be_nil
+    end
+
+    it "shows a property inside the choices the user may make" do
+      lease = build(:lease, property: property)
+      lease.selectable_properties = Property.where(id: property.id)
+
+      expect(lease.display_property).to eq(property)
+    end
+
+    it "shows the property when no choices are set" do
+      lease = build(:lease, property: property)
+
+      expect(lease.display_property).to eq(property)
+    end
   end
 
   describe "renewed_from validation" do

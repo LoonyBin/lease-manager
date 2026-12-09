@@ -11,7 +11,7 @@
     = f.association :property, presettable: true, collection: policy_scope(Property).order(:name)
     = f.association :tenant
 
-    = f.input :quantity, hint: "Amount of property capacity to lease. Available: #{lease.property&.available_capacity || 'N/A'}"
+    = f.input :quantity, hint: "Amount of property capacity to lease. Available: #{f.object.display_property&.available_capacity || 'N/A'}"
 
     = f.input :property_schedule, col: 4, as: :text, input_html: { rows: 2 },
               hint: "Defaults to property name and address. Edit to customise what appears on invoices."

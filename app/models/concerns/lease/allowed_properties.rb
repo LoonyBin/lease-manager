@@ -12,6 +12,16 @@ class Lease
     # keeps factories, seeds, the console and renewals working as before.
     attr_accessor :selectable_properties
 
+    # The property the form may show. A property the acting user may not
+    # move a lease to is not shown, so a refusal does not reveal that the
+    # property exists or what its free capacity is.
+    def display_property
+      return property if selectable_properties.nil? || property.nil?
+      return property if selectable_properties.exists?(id: property_id)
+
+      nil
+    end
+
     included do
       validate :property_is_selectable
     end
