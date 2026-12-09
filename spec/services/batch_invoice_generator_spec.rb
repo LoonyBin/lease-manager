@@ -145,5 +145,19 @@ RSpec.describe BatchInvoiceGenerator do
         expect(Invoice.where(lease: active_lease).where.not(invoice_template_id: nil)).to be_empty
       end
     end
+
+    context "when a template's amount is too large to store" do
+      let!(:other_lease) { create(:lease, start_date: date - 1.month, duration_months: 12) }
+
+      before do
+        active_lease.invoice_templates.first.line_items.first.update!(amount_expression: "rent * 1000000")
+      end
+
+      it "skips that template and still invoices the other lease", :aggregate_failures do
+        expect { generate_invoices }.not_to raise_error
+        expect(Invoice.where(lease: other_lease).where.not(invoice_template_id: nil)).to be_present
+        expect(Invoice.where(lease: active_lease).where.not(invoice_template_id: nil)).to be_empty
+      end
+    end
   end
 end

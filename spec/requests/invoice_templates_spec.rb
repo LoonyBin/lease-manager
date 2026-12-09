@@ -118,6 +118,13 @@ RSpec.describe "InvoiceTemplates" do
       expect(response.body).not_to include("Invoice date:")
     end
 
+    it "shows an expression error for an amount too large to store", :aggregate_failures do
+      post preview_lease_invoice_templates_path(lease),
+           params: preview_params("rent * 1000000").merge(preview_month: lease.start_date.iso8601)
+      expect(response.body).to include("too large to store")
+      expect(response.body).not_to include("Invoice date:")
+    end
+
     it "reports months outside the generation window" do
       post preview_lease_invoice_templates_path(lease),
            params: valid_params.merge(preview_month: (lease.start_date - 1.year).iso8601)
