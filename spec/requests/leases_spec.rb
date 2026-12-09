@@ -481,6 +481,16 @@ RSpec.describe "Leases" do
         { "Authorization" => "Bearer #{create(:api_token, user: normal_user).plaintext_token}" }
       end
 
+      # Updates the lease over the API with the given tenant and an unknown
+      # property, and returns the raw response body.
+      def update_error_body(tenant_id)
+        patch lease_path(own_lease, format: :json),
+              params: { lease: { tenant_id: tenant_id, property_id: Property.maximum(:id).to_i + 1 } },
+              headers: token_headers
+        expect(response).to have_http_status(:unprocessable_content)
+        response.body
+      end
+
       def lease_params_for(tenant_id)
         {
           property_id: owned_property.id, tenant_id: tenant_id, start_date: "2025-01-01",
@@ -519,6 +529,15 @@ RSpec.describe "Leases" do
 
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.parsed_body).to eq("errors" => { "tenant" => ["must exist"] })
+      end
+
+      it "gives the same answer for a hidden tenant and a tenant that does not exist, whatever else is wrong",
+         :aggregate_failures do
+        hidden_body = update_error_body(foreign_tenant.id)
+        missing_body = update_error_body(Tenant.maximum(:id).to_i + 1)
+
+        expect(missing_body).to eq(hidden_body)
+        expect(hidden_body).to eq('{"errors":{"property":["must exist"],"tenant":["must exist"]}}')
       end
 
       it "creates a lease with a tenant the user can see" do
