@@ -280,7 +280,7 @@ RSpec.describe "Leases" do
       end
 
       def foreign_property
-        @foreign_property ||= create(:property, name: "Zebra Secret Tower")
+        @foreign_property ||= create(:property, name: "Zebra Secret Tower", address: "99 Hidden Lane")
       end
 
       # A property of another owner that the user can only see through a
@@ -305,12 +305,30 @@ RSpec.describe "Leases" do
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.body).to include("Property must exist")
         expect(response.body).to include("Available: N/A")
+        expect_refused_capacity_not_shown(refused_property)
         expect_refused_property_not_shown(refused_property)
+      end
+
+      def expect_refused_capacity_not_shown(refused_property)
+        expect(response.body).not_to include("Available: #{refused_property.available_capacity}")
       end
 
       def expect_refused_property_not_shown(refused_property)
         expect(response.body).not_to include(refused_property.name)
-        expect(response.body).not_to include("Available: #{refused_property.available_capacity}")
+        expect(response.body).not_to include(refused_property.address)
+      end
+
+      # The property schedule is filled in with the name and the address of
+      # the property. A refused property must not be named there either.
+      def expect_empty_property_schedule
+        expect(response.body).to match(%r{name="lease\[property_schedule\]"[^>]*>\s*</textarea>})
+      end
+
+      # Over JSON a refused property and a property that does not exist give
+      # the same 422 and the same body.
+      def expect_must_exist_json_error
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
       end
 
       it "refuses a property of an owner the user does not manage", :aggregate_failures do
@@ -335,6 +353,23 @@ RSpec.describe "Leases" do
         expect(response.body).to include("Available: N/A")
       end
 
+      it "gives a refused property no property schedule", :aggregate_failures do
+        patch lease_path(own_lease),
+              params: { lease: { property_id: foreign_property.id, property_schedule: "" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect_refused_property_not_shown(foreign_property)
+        expect_empty_property_schedule
+      end
+
+      it "gives an unknown property the same empty property schedule", :aggregate_failures do
+        patch lease_path(own_lease),
+              params: { lease: { property_id: Property.maximum(:id).to_i + 1, property_schedule: "" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect_empty_property_schedule
+      end
+
       def patch_lease_over_json(lease, attributes)
         patch lease_path(lease, format: :json), params: { lease: attributes }, headers: owner_token_headers
       end
@@ -345,7 +380,16 @@ RSpec.describe "Leases" do
         renewal.save!
         patch_lease_over_json(own_lease, property_id: foreign_property.id)
 
-        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+        expect_must_exist_json_error
+      end
+
+      it "gives a refused property the same error when the lease is a renewal", :aggregate_failures do
+        renewal = Lease.build_renewal(own_lease)
+        renewal.property = second_owned_property
+        renewal.save!
+        patch_lease_over_json(renewal, property_id: foreign_property.id)
+
+        expect_must_exist_json_error
       end
 
       it "refuses a property of an owner the user does not manage over JSON", :aggregate_failures do
@@ -353,7 +397,7 @@ RSpec.describe "Leases" do
               params: { lease: { property_id: foreign_property.id } },
               headers: owner_token_headers
 
-        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+        expect_must_exist_json_error
         expect(own_lease.reload.property_id).to eq(owned_property.id)
       end
 
@@ -362,7 +406,7 @@ RSpec.describe "Leases" do
               params: { lease: { property_id: Property.maximum(:id).to_i + 1 } },
               headers: owner_token_headers
 
-        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+        expect_must_exist_json_error
         expect(own_lease.reload.property_id).to eq(owned_property.id)
       end
 

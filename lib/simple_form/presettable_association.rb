@@ -11,6 +11,10 @@
 #   = f.input :property, as: :string, readonly: true, input_html: { value: record.name }
 #   = f.input :property_id, as: :hidden
 #
+# A model may offer a "display_<association>" method. When it does, that
+# method gives the record to show, so a model can hide a record it must not
+# reveal. Models without such a method are unchanged.
+#
 module SimpleForm
   module PresettableAssociation
     LABEL_METHODS = %i[to_label name title to_s].freeze

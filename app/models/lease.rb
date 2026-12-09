@@ -116,7 +116,11 @@ class Lease < ApplicationRecord
   def set_default_property_schedule
     return if property_schedule.present?
 
-    self.property_schedule = [property&.name, property&.address].compact_blank.join(", ")
+    # The default is built from the property the form may show, not from the
+    # property itself. A property the acting user may not choose is refused,
+    # so the schedule must not give away its name or its address either.
+    shown_property = display_property
+    self.property_schedule = [shown_property&.name, shown_property&.address].compact_blank.join(", ")
   end
 
   def handle_security_deposit_creation

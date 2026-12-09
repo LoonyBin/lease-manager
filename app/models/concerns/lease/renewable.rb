@@ -43,12 +43,23 @@ class Lease
     # case, so the message never reveals whether a lease the user is not
     # allowed to see exists.
     def renewed_from_is_renewable
-      return unless renewed_from_id.present? || renewed_from.present?
-      return unless new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
+      return unless renewal_rule_applies?
 
       with_renewal_link_lock do
         errors.add(:renewed_from, "is not a lease that can be renewed") unless renewable_source?
       end
+    end
+
+    # Whether this rule has something to say about the lease being saved.
+    def renewal_rule_applies?
+      return false unless renewed_from_id.present? || renewed_from.present?
+      return false unless new_record? || will_save_change_to_renewed_from_id? || will_save_change_to_property_id?
+
+      # A property the user may not choose is refused with the same error as
+      # a property that does not exist. This rule compares the owner of the
+      # property with the owner of the renewed lease, so it would depend on
+      # the property the user asked for. The refusal then must not.
+      property_selectable?
     end
 
     # The other side of the same rule. The lease that is renewed has no
