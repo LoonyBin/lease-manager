@@ -23,6 +23,16 @@ module InvoiceTemplates
     # has its own message.
     TOO_LARGE_TO_ROUND_MESSAGE = "uses a number that is too large to round (must be below 1e30)"
 
+    # Largest amount a line item can hold. The amount is stored in
+    # `line_items.amount`, a `decimal(10,2)` column, so 99999999.99 is the
+    # largest value it can store. A larger amount cannot be saved, so it is
+    # rejected before anything is saved.
+    MAX_AMOUNT = BigDecimal("99999999.99")
+
+    # Message for an amount that the amount column cannot store.
+    TOO_LARGE_TO_STORE_MESSAGE = "evaluates to an amount that is too large to store " \
+                                 "(must be between -99999999.99 and 99999999.99)"
+
     def initialize(variables)
       @variables = variables
       @calculator = self.class.calculator
@@ -33,7 +43,10 @@ module InvoiceTemplates
       result = @calculator.evaluate!(expression, @variables)
       raise EvaluationError, "did not evaluate to a number" unless result.is_a?(Numeric)
 
-      result.to_d.round(AMOUNT_DECIMAL_PLACES)
+      amount = result.to_d.round(AMOUNT_DECIMAL_PLACES)
+      raise EvaluationError, TOO_LARGE_TO_STORE_MESSAGE if amount.abs > MAX_AMOUNT
+
+      amount
     rescue EvaluationError
       raise
     rescue StandardError => e
