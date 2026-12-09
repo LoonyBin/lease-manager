@@ -60,6 +60,38 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
     end
   end
 
+  describe "storable amount" do
+    it "raises EvaluationError for an amount that is too large to store" do
+      expect { evaluator.evaluate("rent * 1000000") }
+        .to raise_error(InvoiceTemplates::EvaluationError, described_class::TOO_LARGE_TO_STORE_MESSAGE)
+    end
+
+    it "raises EvaluationError for an amount that is too negative to store" do
+      expect { evaluator.evaluate("-rent * 1000000") }
+        .to raise_error(InvoiceTemplates::EvaluationError, described_class::TOO_LARGE_TO_STORE_MESSAGE)
+    end
+
+    it "raises EvaluationError for an amount that is too large once it is rounded" do
+      expect { evaluator.evaluate("99999999.995") }
+        .to raise_error(InvoiceTemplates::EvaluationError, described_class::TOO_LARGE_TO_STORE_MESSAGE)
+    end
+
+    it "evaluates the largest amount that can be stored" do
+      expect(evaluator.evaluate("99999999.99")).to eq(BigDecimal("99999999.99"))
+    end
+
+    it "evaluates the smallest amount that can be stored" do
+      expect(evaluator.evaluate("-99999999.99")).to eq(BigDecimal("-99999999.99"))
+    end
+
+    it "matches the size of the amount column" do
+      column = LineItem.columns_hash["amount"]
+      scale_factor = 10**column.scale
+      largest = BigDecimal(10**(column.precision - column.scale)) - (BigDecimal(1) / scale_factor)
+      expect(described_class::MAX_AMOUNT).to eq(largest)
+    end
+  end
+
   describe "rounding precision" do
     it "rounds up to a precision inside the accepted range" do
       expect(evaluator.evaluate("ROUNDUP(rent * prorata, 2)")).to eq(BigDecimal("516.13"))
@@ -218,8 +250,12 @@ RSpec.describe InvoiceTemplates::AmountEvaluator do
   end
 
   describe "within the limits" do
-    it "evaluates a number just below the largest accepted one" do
-      expect(evaluator.evaluate("999999999999999")).to eq(999_999_999_999_999)
+    it "accepts a number just below the largest accepted one" do
+      expect { described_class.check_expression!("999999999999999") }.not_to raise_error
+    end
+
+    it "evaluates a difference of numbers just below the largest accepted one" do
+      expect(evaluator.evaluate("999999999999999 - 999999999999998")).to eq(1)
     end
 
     it "evaluates a number just above the smallest accepted one" do
