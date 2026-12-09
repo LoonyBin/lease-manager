@@ -34,6 +34,7 @@ class LeasesController < ApplicationController
   def create
     @lease = Lease.new(lease_params)
     authorize @lease
+    limit_lease_property_choices(@lease)
 
     if @lease.save
       respond_created(@lease) { redirect_to @lease, notice: t(".success") }
@@ -45,6 +46,7 @@ class LeasesController < ApplicationController
   def update
     @lease = Lease.find(params.expect(:id))
     authorize @lease
+    limit_lease_property_choices(@lease)
     if @lease.update(lease_params)
       respond_updated(@lease) { redirect_to @lease, notice: t(".success") }
     else
@@ -63,6 +65,13 @@ class LeasesController < ApplicationController
 
   def new_lease_prepopulate_params
     params.permit(lease: [:property_id])[:lease] || {}
+  end
+
+  # The properties the acting user may move a lease to. A property outside
+  # this scope is refused, with the same error as a property that does not
+  # exist.
+  def limit_lease_property_choices(lease)
+    lease.selectable_properties = policy_scope(Property, policy_scope_class: PropertyPolicy::ManagedScope)
   end
 
   def lease_params

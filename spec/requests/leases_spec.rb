@@ -270,6 +270,76 @@ RSpec.describe "Leases" do
       end
     end
 
+    describe "moving a lease to another property" do
+      def own_lease
+        @own_lease ||= create(:lease, property: owned_property)
+      end
+
+      def second_owned_property
+        @second_owned_property ||= create(:property, owner: owner)
+      end
+
+      def foreign_property
+        @foreign_property ||= create(:property)
+      end
+
+      # A property of another owner that the user can only see through a
+      # tenant of their own.
+      def landlord_property
+        @landlord_property ||= begin
+          lease = create(:lease)
+          create(:user_association, user: normal_user, associable: lease.tenant)
+          lease.property
+        end
+      end
+
+      def owner_token_headers
+        token = create(:api_token, user: normal_user)
+        { "Authorization" => "Bearer #{token.plaintext_token}" }
+      end
+
+      it "refuses a property of an owner the user does not manage", :aggregate_failures do
+        patch lease_path(own_lease), params: { lease: { property_id: foreign_property.id } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Property must exist")
+        expect(own_lease.reload.property_id).to eq(owned_property.id)
+      end
+
+      it "refuses a property the user only sees through a tenant", :aggregate_failures do
+        patch lease_path(own_lease), params: { lease: { property_id: landlord_property.id } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("Property must exist")
+        expect(own_lease.reload.property_id).to eq(owned_property.id)
+      end
+
+      it "refuses a property of an owner the user does not manage over JSON", :aggregate_failures do
+        patch lease_path(own_lease, format: :json),
+              params: { lease: { property_id: foreign_property.id } },
+              headers: owner_token_headers
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+      end
+
+      it "gives the same JSON error for an unknown property as for an unavailable one", :aggregate_failures do
+        patch lease_path(own_lease, format: :json),
+              params: { lease: { property_id: Property.maximum(:id).to_i + 1 } },
+              headers: owner_token_headers
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body).to eq("errors" => { "property" => ["must exist"] })
+      end
+
+      it "accepts another property of an owner the user manages", :aggregate_failures do
+        patch lease_path(own_lease), params: { lease: { property_id: second_owned_property.id } }
+
+        expect(response).to redirect_to(lease_path(own_lease))
+        expect(own_lease.reload.property_id).to eq(second_owned_property.id)
+      end
+    end
+
     describe "renewal links" do
       let!(:own_lease) { create(:lease, property: owned_property) }
       let!(:other_lease) { create(:lease, start_date: "2024-01-01") }

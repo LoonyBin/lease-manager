@@ -52,4 +52,15 @@ class PropertyPolicy < ApplicationPolicy
       Property.joins(:leases).where(leases: { tenant_id: user.tenants.select(:id) }).select(:id)
     end
   end
+
+  # The properties of the owners the user manages. Unlike Scope this leaves out
+  # the properties the user can only see as a tenant, so it is safe to offer as
+  # a choice.
+  class ManagedScope < Scope
+    def resolve
+      return scope.all if user.admin?
+
+      scope.where(owner_id: user.owners.select(:id))
+    end
+  end
 end

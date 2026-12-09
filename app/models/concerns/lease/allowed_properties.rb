@@ -1,0 +1,32 @@
+# frozen_string_literal: true
+
+class Lease
+  # When the controller sets the properties the acting user may choose, a new
+  # or a changed property must be one of them. A property the user may not
+  # move a lease to gets the same error as a property that does not exist, so
+  # a refusal does not tell the user whether that property is there.
+  module AllowedProperties
+    extend ActiveSupport::Concern
+
+    # The properties the acting user may choose. nil means "no limit", which
+    # keeps factories, seeds, the console and renewals working as before.
+    attr_accessor :selectable_properties
+
+    included do
+      validate :property_is_selectable
+    end
+
+    private
+
+    def property_is_selectable
+      return if selectable_properties.nil? || property_id.blank?
+      return unless new_record? || will_save_change_to_property_id?
+      # An unknown property id already gets "must exist" from the belongs_to
+      # validation; adding it again would repeat the message.
+      return if property.nil?
+      return if selectable_properties.exists?(id: property_id)
+
+      errors.add(:property, :required)
+    end
+  end
+end

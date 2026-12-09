@@ -2,6 +2,7 @@
 
 class Lease < ApplicationRecord
   include Lease::RentCalculation
+  include Lease::AllowedProperties
   include Lease::Renewable
   include Lease::CapacityCheck
   include Lease::Reminding
@@ -83,9 +84,7 @@ class Lease < ApplicationRecord
     @near_due_balance ||= invoices.near_due.sum(:balance)
   end
 
-  def archived?
-    archived_at.present?
-  end
+  def archived? = archived_at.present?
 
   def end_date
     return terminated_on if terminated_on.present?
