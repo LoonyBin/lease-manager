@@ -1060,6 +1060,7 @@ body.versions [data-nav="versions"] {
 .resource-list.table-only .resource-item-icon {
   width: 2rem;
   height: 2rem;
+  flex-shrink: 0;
   background: color-mix(in oklch, var(--resource-accent) 15%, transparent);
   color: var(--resource-accent);
 }
@@ -1135,11 +1136,6 @@ body.versions [data-nav="versions"] {
    no row's tracks differ from the header's. */
 .lease-statement-list.table-only .resource-item > * {
   overflow-wrap: anywhere;
-}
-
-/* Statement icons keep their 32px; the description beside them wraps instead. */
-.lease-statement-list.table-only .resource-item-icon {
-  flex-shrink: 0;
 }
 
 /* The description takes the rest of the column, so its box is the room the
