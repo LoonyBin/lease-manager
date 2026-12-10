@@ -87,7 +87,13 @@ RSpec.describe "Mobile layout" do
     credit_note = create(:invoice, :credit_note, lease: lease)
     credit_note.update_column(:number, "CN-ABC-2147483647") # rubocop:disable Rails/SkipsModelValidations
     create(:payment, :refund, lease: lease, date: Date.new(2026, 9, 30))
-    create(:user, name: "Ana Mae Lee Chan Wong Rao Das")
+    # Fixed name and email for the signed-in admin and for the seeded user: the
+    # email column is sized by its longest email, so a random email changes the
+    # width of the name column and with it the size of the avatar. The admin
+    # keeps a short name, so the avatar is the part that gets squeezed.
+    admin.update_column(:name, "Admin User") # rubocop:disable Rails/SkipsModelValidations
+    admin.update_column(:email, "admin.mae.lee.chan.wong.rao.das@example.com") # rubocop:disable Rails/SkipsModelValidations
+    create(:user, name: "Ana Mae Lee Chan Wong Rao Das", email: "ana.mae.lee.chan.wong.rao.das@example.com")
   end
 
   # The card/table toggle only shows the table at desktop widths.
