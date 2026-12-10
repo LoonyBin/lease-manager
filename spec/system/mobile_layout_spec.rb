@@ -77,6 +77,32 @@ RSpec.describe "Mobile layout" do
     Property.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
   end
 
+  # One row per list, with names long enough to need wrapping in the name column.
+  # The names are made of short words, so they wrap inside the column.
+  def seed_long_named_rows
+    owner = create(:owner, name: "Lee Wong Shah Rao Das Iyer and Sons Estates")
+    property = create(:property, owner: owner, name: "Sunny Side Lake View Garden Homes Phase Two")
+    tenant = create(:tenant, name: "Mary Ann Lee Chan Wong Rao Das Iyer")
+    lease = create(:lease, property: property, tenant: tenant)
+    credit_note = create(:invoice, :credit_note, lease: lease)
+    credit_note.update_column(:number, "CN-ABC-2147483647") # rubocop:disable Rails/SkipsModelValidations
+    create(:payment, :refund, lease: lease, date: Date.new(2026, 9, 30))
+    create(:user, name: "Ana Mae Lee Chan Wong Rao Das")
+  end
+
+  # The card/table toggle only shows the table at desktop widths.
+  def show_table_view
+    check "view-toggle", allow_label_click: true
+    expect(page).to have_css(".resource-list-header", visible: :visible)
+  end
+
+  # In table view the row icons stay 32px, no text reaches past its cell and the page fits.
+  def expect_table_list_icons_pinned(list, icon: ".resource-item-icon")
+    expect_row_icons_pinned(list, icon: icon)
+    expect(cell_overflows("#{list} .resource-item")).to be_empty
+    expect_no_page_overflow(list)
+  end
+
   # Controls stay in DOM order, inside the content column, on exactly `rows` rows.
   def expect_pagination_inside_column(rows)
     boxes = pagination_boxes
@@ -439,6 +465,27 @@ RSpec.describe "Mobile layout" do
         expect(computed_style(".version-list", "overflowX")).to eq("hidden")
         expect(page).to have_text(long_name)
         expect_row_icons_pinned(".version-list")
+      end
+
+      it "keeps every table-view row icon at 32px with long names at #{w}" do
+        resize_to(w, 800)
+        seed_long_named_rows
+        {
+          properties_path => ".property-list",
+          leases_path => ".lease-list",
+          invoices_path => ".invoice-list",
+          payments_path => ".payment-list",
+          tenants_path => ".tenant-list",
+          owners_path => ".owner-list"
+        }.each do |path, list|
+          visit path
+          show_table_view
+          expect_table_list_icons_pinned(list)
+        end
+
+        visit users_path
+        show_table_view
+        expect_table_list_icons_pinned(".user-list", icon: ".resource-item-avatar")
       end
 
       it "keeps line-item tables fitting without scrolling at #{w}" do

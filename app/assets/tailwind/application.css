@@ -945,6 +945,7 @@ body.versions [data-nav="versions"] {
   body:has(#view-toggle:checked) .resource-item-icon {
     width: 2rem;
     height: 2rem;
+    flex-shrink: 0;
     background: color-mix(in oklch, var(--resource-accent) 15%, transparent);
     color: var(--resource-accent);
   }
@@ -953,6 +954,7 @@ body.versions [data-nav="versions"] {
   body:has(#view-toggle:checked) .resource-item-avatar {
     width: 2rem;
     height: 2rem;
+    flex-shrink: 0;
     background: color-mix(in oklch, var(--resource-accent) 15%, transparent);
     color: var(--resource-accent);
     font-size: 0.75rem;
