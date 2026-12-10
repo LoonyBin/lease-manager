@@ -46,7 +46,8 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
       "ALERT_KIND" => options.fetch(:kind), "COMMIT_SHA" => options.fetch(:sha),
       "RUN_ATTEMPT" => options.fetch(:attempt),
       "GH_REPO" => "owner/repo", "CHECK_RESULT" => options.fetch(:result), "IS_DRILL" => options.fetch(:drill).to_s,
-      "RUN_NUMBER" => "10", "RUN_URL" => "https://github.com/owner/repo/actions/runs/10", "RECIPIENT" => "TMaYaD" }
+      "RUN_NUMBER" => "10", "RUN_URL" => options.fetch(:run_url, "https://github.com/owner/repo/actions/runs/10"),
+      "RECIPIENT" => "TMaYaD" }
   end
 
   def invoke(**overrides)
@@ -293,8 +294,14 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
       alert(prefix: "deploy", **extra)
     end
 
+    # The CI run has its own id, unlike the Deploy run number that is recorded
+    # for the recovery check.
+    def ci_run_url
+      "https://github.com/owner/repo/actions/runs/4242"
+    end
+
     def ci(**)
-      invoke(kind: "ci", **)
+      invoke(kind: "ci", run_url: ci_run_url, **)
     end
 
     def creates(calls)
@@ -319,7 +326,7 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
       end
 
       it "links the CI run and the commit", :aggregate_failures do
-        expect(body_of(created.first)).to include("https://github.com/owner/repo/actions/runs/10",
+        expect(body_of(created.first)).to include(ci_run_url,
                                                   "https://github.com/owner/repo/commit/#{sha}", "[0123456](")
       end
 
@@ -354,7 +361,7 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
       end
 
       it "records the latest run and the CI run link", :aggregate_failures do
-        expect(calls.join).to include("deploy-last-failed-run: 10", "actions/runs/10")
+        expect(calls.join).to include("deploy-last-failed-run: 10", "actions/runs/4242")
         expect(calls.join).to include("Latest failed CI run:")
       end
 

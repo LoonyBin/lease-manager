@@ -129,6 +129,7 @@ jobs:
   # deploys when CI fails, so this job is the only thing that tells anyone.
   # It has no `environment: production`, so it never sees the deploy key.
   ci_failed:
+    name: "Alert: CI failed on main, nothing deployed"
     runs-on: ubuntu-latest
     timeout-minutes: 3
     if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository }}

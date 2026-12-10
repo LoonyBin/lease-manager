@@ -73,12 +73,22 @@ fine, but the change is not live), or the release went live and failed its post-
 The run shows which. The uptime alert (`production-down`) tracks the site being down and is a
 separate issue — see [Uptime monitoring](#uptime-monitoring).
 
-- A further failure while the issue is open updates its "Latest failed deploy" line and adds no
-  comment, except one "still failing" mention after 12 hours.
+- A further failure while the issue is open updates its "Latest failed deploy" line (or "Latest failed CI
+  run", when the failure was in CI) and adds no comment, except one "still failing" mention after 12
+  hours.
 - The next successful deploy comments on the issue and closes it.
 - These stay silent: a CI run on `main` that was cancelled (superseded by a newer push), a run
   superseded in the queue, and a deploy cancelled by hand. A push that hangs until GitHub's six-hour
   limit ends as cancelled, so it does not alert either.
+
+**Drill.** `gh workflow run deploy.yml --ref main -f drill=true` fails the job on purpose before any
+SSH or push step, so production is untouched, and runs in its own concurrency group, so it cannot
+cancel a deploy waiting in the queue. It opens a `DRILL:` issue labelled `deploy-drill`; the next
+successful deploy closes it.
+
+The `production` GitHub environment is not a staging environment or an approval step. It only holds
+the deploy key and limits its use to the `main` branch; it has no required reviewers and no wait
+timer.
 
 ### When CI fails on `main`
 
@@ -91,15 +101,6 @@ The next successful deploy comments on that issue and closes it, in the same way
 deploy. The Deploy run for that commit shows only the alert job: nothing was deployed.
 
 This alert job never holds the production deploy key.
-
-**Drill.** `gh workflow run deploy.yml --ref main -f drill=true` fails the job on purpose before any
-SSH or push step, so production is untouched, and runs in its own concurrency group, so it cannot
-cancel a deploy waiting in the queue. It opens a `DRILL:` issue labelled `deploy-drill`; the next
-successful deploy closes it.
-
-The `production` GitHub environment is not a staging environment or an approval step. It only holds
-the deploy key and limits its use to the `main` branch; it has no required reviewers and no wait
-timer.
 
 ### Deploy credentials and host trust
 
