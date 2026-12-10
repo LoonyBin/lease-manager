@@ -76,9 +76,21 @@ separate issue — see [Uptime monitoring](#uptime-monitoring).
 - A further failure while the issue is open updates its "Latest failed deploy" line and adds no
   comment, except one "still failing" mention after 12 hours.
 - The next successful deploy comments on the issue and closes it.
-- These stay silent: CI on `main` did not pass (the deploy is skipped), a run superseded in the queue,
-  and a deploy cancelled by hand. A push that hangs until GitHub's six-hour limit ends as cancelled,
-  so it does not alert either.
+- These stay silent: a CI run on `main` that was cancelled (superseded by a newer push), a run
+  superseded in the queue, and a deploy cancelled by hand. A push that hangs until GitHub's six-hour
+  limit ends as cancelled, so it does not alert either.
+
+### When CI fails on `main`
+
+A CI run on `main` that ends `failure` means a merged change never deploys. The deploy workflow then
+opens or updates the same `deploy-failed` issue, titled **Lease Manager CI failed on main** and
+assigned to `TMaYaD`. It links the failed CI run and the commit that is not live. The alert text is
+fixed; no job output is copied into the issue.
+
+The next successful deploy comments on that issue and closes it, in the same way it closes a failed
+deploy. The Deploy run for that commit shows only the alert job: nothing was deployed.
+
+This alert job never holds the production deploy key.
 
 **Drill.** `gh workflow run deploy.yml --ref main -f drill=true` fails the job on purpose before any
 SSH or push step, so production is untouched, and runs in its own concurrency group, so it cannot
@@ -320,7 +332,8 @@ text is fixed; no job output is copied into the issue.
 - **Closing the issue by hand does not silence anything.** The next failed check opens a new one.
 
 The deploy alert (`deploy-failed`) is a separate issue about a different thing — see
-[When a deploy fails](#when-a-deploy-fails).
+[When a deploy fails](#when-a-deploy-fails). A CI failure on `main` uses that same label, because
+nothing deploys either — see [When CI fails on `main`](#when-ci-fails-on-main).
 
 ### Drill
 
@@ -750,8 +763,10 @@ The deploy workflow deploys `github.event.workflow_run.head_sha` — the commit 
 not be the tip of `main` if merges raced. Check `ps:report lease-manager` for the deployed SHA.
 
 **Deploy never ran after a merge.**
-The deploy workflow only fires when the CI run concluded `success` on `main`. Check the CI run, not
-the deploy workflow.
+The deploy workflow only deploys when the CI run concluded `success` on `main`. Check the CI run,
+not the deploy workflow. A CI **failure** on `main` opens a `deploy-failed` issue titled
+**Lease Manager CI failed on main**, and the Deploy run for that commit shows only that alert job —
+nothing was deployed. A CI run that was cancelled stays silent.
 
 **The deploy job is red, but the change is live.**
 The workflow's last step is `bin/verify-release`, which runs *after* the push — so the release is

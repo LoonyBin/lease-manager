@@ -125,9 +125,43 @@ jobs:
           REQUIRE_FRESH_WORKER: 1
         run: bin/verify-release
 
+  # Tells the board owner through a GitHub issue when CI fails on main. Nothing
+  # deploys when CI fails, so this job is the only thing that tells anyone.
+  # It has no `environment: production`, so it never sees the deploy key.
+  ci_failed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Alert that CI failed and nothing was deployed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ALERT_KIND: ci
+          CHECK_RESULT: ${{ github.event.workflow_run.conclusion }}
+          IS_DRILL: 'false'
+          # The Deploy workflow's run number, not the CI run's: the recovery
+          # check compares this number with the recorded failure, and CI runs
+          # for every pull request, so its numbers are far higher.
+          RUN_NUMBER: ${{ github.run_number }}
+          RUN_ATTEMPT: ${{ github.run_attempt }}
+          # The link points at the failed CI run.
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.event.workflow_run.id }}
+          SERVER_URL: ${{ github.server_url }}
+          COMMIT_SHA: ${{ github.event.workflow_run.head_sha }}
+          RECIPIENT: TMaYaD
+        run: bin/alert-notify
+
   # Tells the board owner through a GitHub issue when the deploy job fails. It
   # runs only for a finished success or failure: a cancelled run, a run
-  # superseded in the queue and a skipped deploy (CI did not pass) stay silent.
+  # superseded in the queue and a skipped deploy stay silent. A CI failure on
+  # main is covered by the `ci_failed` job above.
   notify:
     needs: deploy
     if: ${{ !cancelled() && (needs.deploy.result == 'success' || needs.deploy.result == 'failure') }}
