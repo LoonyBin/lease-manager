@@ -49,13 +49,31 @@ KINDS = {
         # A cancelled or superseded deploy is not a failed deploy.
         "failed_results": {"failure"},
     },
+    # A CI failure on main means a merged change never deploys. It shares the
+    # deploy label and marker prefix with the deploy alert, so both causes use
+    # one open issue and one successful deploy closes it.
+    "ci": {
+        "label": "deploy-failed",
+        "drill_label": "deploy-drill",
+        "prefix": "deploy",
+        "title": "Lease Manager CI failed on main",
+        "opened": ("CI failed on main at {time}. Commit [{sha7}]({commit_url}) was merged but has not deployed; "
+                   "the previous release is still serving. The [CI run]({url}) shows which job failed. "
+                   "The next successful deploy closes this issue.\n\n"
+                   "{latest}"),
+        "still": "CI on main or the deploy still fails at {time}. Latest: [CI run]({url}), commit [{sha7}]({commit_url}).",
+        "recovered": "Lease Manager deployed successfully at {time}: commit [{sha7}]({commit_url}), [workflow run]({url}).",
+        "latest": "Latest failed CI run: [run]({url}), commit [{sha7}]({commit_url}).",
+        # A cancelled CI run was superseded by a newer push. It proves nothing.
+        "failed_results": {"failure"},
+    },
 }
 
 kind_name = os.environ.get("ALERT_KIND", "")
 if kind_name not in KINDS:
     raise SystemExit(f"ALERT_KIND must be one of: {', '.join(KINDS)}.")
 kind = KINDS[kind_name]
-prefix = kind_name
+prefix = kind.get("prefix", kind_name)
 
 repo = os.environ["GH_REPO"]
 run = int(os.environ["RUN_NUMBER"])
@@ -70,7 +88,7 @@ if kind["failed_results"] is not None and not healthy and result not in kind["fa
     raise SystemExit(0)
 
 sha = os.environ.get("COMMIT_SHA", "")
-if kind_name == "deploy" and not re.fullmatch(r"[0-9a-f]{40}", sha):
+if kind_name in ("deploy", "ci") and not re.fullmatch(r"[0-9a-f]{40}", sha):
     raise SystemExit("COMMIT_SHA must be a full lowercase commit hash.")
 commit_url = f"{os.environ.get('SERVER_URL', 'https://github.com')}/{repo}/commit/{sha}"
 now = int(datetime.datetime.now(datetime.timezone.utc).timestamp())
@@ -141,6 +159,6 @@ else:
             if newer:
                 failed, failed_attempt = run, attempt
                 if kind["latest"]:
-                    body = re.sub(r"^Latest failed deploy: .*$", lambda _: latest_line(), body, flags=re.M)
+                    body = re.sub(r"^Latest failed (?:deploy|CI run): .*$", lambda _: latest_line(), body, flags=re.M)
             api(f"repos/{repo}/issues/{number}", body=state(body, failed, failed_attempt, notified))
 PY

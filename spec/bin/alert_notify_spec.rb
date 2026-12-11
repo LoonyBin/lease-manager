@@ -34,7 +34,8 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
   end
 
   def labels(kind)
-    { "uptime" => %w[production-down uptime-drill], "deploy" => %w[deploy-failed deploy-drill] }.fetch(kind, [])
+    { "uptime" => %w[production-down uptime-drill], "deploy" => %w[deploy-failed deploy-drill],
+      "ci" => %w[deploy-failed deploy-drill] }.fetch(kind, [])
   end
 
   def notifier_env(dir, **options)
@@ -45,7 +46,8 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
       "ALERT_KIND" => options.fetch(:kind), "COMMIT_SHA" => options.fetch(:sha),
       "RUN_ATTEMPT" => options.fetch(:attempt),
       "GH_REPO" => "owner/repo", "CHECK_RESULT" => options.fetch(:result), "IS_DRILL" => options.fetch(:drill).to_s,
-      "RUN_NUMBER" => "10", "RUN_URL" => "https://github.com/owner/repo/actions/runs/10", "RECIPIENT" => "TMaYaD" }
+      "RUN_NUMBER" => "10", "RUN_URL" => options.fetch(:run_url, "https://github.com/owner/repo/actions/runs/10"),
+      "RECIPIENT" => "TMaYaD" }
   end
 
   def invoke(**overrides)
@@ -284,6 +286,122 @@ RSpec.describe "alert notifier" do # rubocop:disable RSpec/DescribeClass
         expect(calls.flatten).not_to include("PATCH", "comment")
         expect(calls.flatten.include?("create")).to eq(result == "failure")
       end
+    end
+  end
+
+  context "with the ci kind" do
+    def ci_alert(**extra)
+      alert(prefix: "deploy", **extra)
+    end
+
+    # The CI run has its own id, unlike the Deploy run number that is recorded
+    # for the recovery check.
+    def ci_run_url
+      "https://github.com/owner/repo/actions/runs/4242"
+    end
+
+    def ci(**)
+      invoke(kind: "ci", run_url: ci_run_url, **)
+    end
+
+    def creates(calls)
+      calls.select { |call| call[0, 2] == %w[issue create] }
+    end
+
+    def body_of(call)
+      call[call.index("--body") + 1]
+    end
+
+    context "when CI fails with no alert open" do
+      let(:transaction) { ci }
+      let(:created) { creates(transaction.last) }
+
+      it "succeeds and opens exactly one alert", :aggregate_failures do
+        expect(transaction.first).to be_success
+        expect(created.size).to eq(1)
+      end
+
+      it "labels and assigns the alert" do
+        expect(created.first).to include("deploy-failed", "--assignee", "TMaYaD", "Lease Manager CI failed on main")
+      end
+
+      it "links the CI run and the commit", :aggregate_failures do
+        expect(body_of(created.first)).to include(ci_run_url,
+                                                  "https://github.com/owner/repo/commit/#{sha}", "[0123456](")
+      end
+
+      it "records the failure under the deploy marker" do
+        expect(body_of(created.first)).to include("<!-- deploy-last-failed-run: 10 -->")
+      end
+
+      it "uses only fixed text and metadata" do
+        pattern = /\A@TMaYaD CI failed on main at [0-9T:+.-]+\. .*\n\nLatest failed CI run: .*\n/m
+        expect(body_of(created.first)).to match(pattern)
+      end
+    end
+
+    ["cancelled", "skipped", ""].each do |result|
+      it "stays silent for result #{result.inspect}", :aggregate_failures do
+        status, calls = ci(result: result)
+        expect(status).to be_success
+        expect(calls).to be_empty
+      end
+    end
+
+    context "when a deploy alert is already open" do
+      let(:old) do
+        ci_alert(run: 8).merge(body: "Latest failed deploy: [run](https://example.test/old)\n" \
+                                     "<!-- deploy-last-failed-run: 8 -->\n" \
+                                     "<!-- deploy-last-notified-at: #{Time.now.to_i} -->")
+      end
+      let(:calls) { ci(real: [old]).last }
+
+      it "does not open a second alert or comment" do
+        expect(calls.flatten).not_to include("comment", "create")
+      end
+
+      it "records the latest run and the CI run link", :aggregate_failures do
+        expect(calls.join).to include("deploy-last-failed-run: 10", "actions/runs/4242")
+        expect(calls.join).to include("Latest failed CI run:")
+      end
+
+      it "replaces the previous run link" do
+        expect(calls.join).not_to include("example.test/old")
+      end
+    end
+
+    context "when a deploy fails while a CI alert is open" do
+      let(:old) do
+        ci_alert(run: 8).merge(body: "Latest failed CI run: [run](https://example.test/old)\n" \
+                                     "<!-- deploy-last-failed-run: 8 -->\n" \
+                                     "<!-- deploy-last-notified-at: #{Time.now.to_i} -->")
+      end
+      let(:calls) { invoke(kind: "deploy", real: [old]).last }
+
+      it "replaces the CI run line with the deploy line", :aggregate_failures do
+        expect(calls.join).to include("Latest failed deploy:")
+        expect(calls.join).not_to include("example.test/old")
+      end
+    end
+
+    it "closes the alert on a later successful deploy", :aggregate_failures do
+      _, calls = invoke(kind: "deploy", result: "success", real: [ci_alert(run: 9)])
+      expect(calls.flatten).to include("state=closed")
+      expect(calls.count { |c| c[0, 2] == %w[issue comment] }).to eq(1)
+    end
+
+    [nil, "", "main", "ABCDEF0123456789ABCDEF0123456789ABCDEF01", "0123456"].each do |sha|
+      it "refuses commit #{sha.inspect} without writes", :aggregate_failures do
+        status, calls = ci(sha: sha)
+        expect(status).not_to be_success
+        expect(calls).to be_empty
+      end
+    end
+
+    it "ignores spoofed issues and pull requests", :aggregate_failures do
+      _, calls = ci(real: [ci_alert(author: "someone"), ci_alert(pull_request: {})])
+      expect(calls.flatten).not_to include("PATCH", "comment")
+      expect(calls.flatten).to include("create")
     end
   end
 

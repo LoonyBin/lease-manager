@@ -116,7 +116,8 @@ pushes to Dokku, and eight to twelve minutes later the new version is serving.
 There is no human gate, so the deploy has to check its own work.
 
 If a deploy fails, it opens a GitHub issue assigned to the repository owner, and
-the next successful deploy closes it. See
+the next successful deploy closes it. A CI failure on `main` opens the same issue, because
+nothing deploys. See
 [When a deploy fails](DEPLOYMENT.md#when-a-deploy-fails).
 
 Production is watched continuously as well. An outside monitor checks the public
