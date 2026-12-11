@@ -55,17 +55,17 @@ RSpec.describe "Mobile layout" do
     create(:payment, :refund, lease: lease, date: Date.current, amount: 300)
   end
 
-  # Every statement row keeps its 32px icon, whatever the description beside it.
-  def expect_statement_icons_pinned
-    icons = boxes_of(".lease-statement-list .resource-item-icon")
-    rows = boxes_of(".lease-statement-list .resource-item")
-    expect(icons.size).to eq(rows.size)
-    icons.each { |icon| expect_statement_icon_is_32px(icon) }
+  # Every row of the list keeps its 32px icon, whatever the text beside it.
+  def expect_row_icons_pinned(list, icon: ".resource-item-icon")
+    icons = boxes_of("#{list} .resource-item #{icon}")
+    rows = boxes_of("#{list} .resource-item")
+    expect(icons.size).to eq(rows.size), "#{list} has #{icons.size} icons for #{rows.size} rows"
+    icons.each { |box| expect_row_icon_is_32px(list, box) }
   end
 
-  def expect_statement_icon_is_32px(icon)
-    expect(icon["width"].round).to eq(32), "statement icon is #{icon['width']}px wide"
-    expect(icon["height"].round).to eq(32), "statement icon is #{icon['height']}px tall"
+  def expect_row_icon_is_32px(list, box)
+    expect(box["width"].round).to eq(32), "#{list} row icon is #{box['width']}×#{box['height']}px"
+    expect(box["height"].round).to eq(32), "#{list} row icon is #{box['width']}×#{box['height']}px"
   end
 
   def seed_properties(count)
@@ -75,6 +75,38 @@ RSpec.describe "Mobile layout" do
       { owner_id: owner.id, name: "Property #{i}", address: "Addr #{i}", created_at: now, updated_at: now }
     end
     Property.insert_all(rows) # rubocop:disable Rails/SkipsModelValidations
+  end
+
+  # One row per list, with names long enough to need wrapping in the name column.
+  # The names are made of short words, so they wrap inside the column.
+  def seed_long_named_rows
+    owner = create(:owner, name: "Lee Wong Shah Rao Das Iyer and Sons Estates")
+    property = create(:property, owner: owner, name: "Sunny Side Lake View Garden Homes Phase Two")
+    tenant = create(:tenant, name: "Mary Ann Lee Chan Wong Rao Das Iyer")
+    lease = create(:lease, property: property, tenant: tenant)
+    credit_note = create(:invoice, :credit_note, lease: lease)
+    credit_note.update_column(:number, "CN-ABC-2147483647") # rubocop:disable Rails/SkipsModelValidations
+    create(:payment, :refund, lease: lease, date: Date.new(2026, 9, 30))
+    # Fixed name and email for the signed-in admin and for the seeded user: the
+    # email column is sized by its longest email, so a random email changes the
+    # width of the name column and with it the size of the avatar. The admin
+    # keeps a short name, so the avatar is the part that gets squeezed.
+    admin.update_column(:name, "Admin User") # rubocop:disable Rails/SkipsModelValidations
+    admin.update_column(:email, "admin.mae.lee.chan.wong.rao.das@example.com") # rubocop:disable Rails/SkipsModelValidations
+    create(:user, name: "Ana Mae Lee Chan Wong Rao Das", email: "ana.mae.lee.chan.wong.rao.das@example.com")
+  end
+
+  # The card/table toggle only shows the table at desktop widths.
+  def show_table_view
+    check "view-toggle", allow_label_click: true
+    expect(page).to have_css(".resource-list-header", visible: :visible)
+  end
+
+  # In table view the row icons stay 32px, no text reaches past its cell and the page fits.
+  def expect_table_list_icons_pinned(list, icon: ".resource-item-icon")
+    expect_row_icons_pinned(list, icon: icon)
+    expect(cell_overflows("#{list} .resource-item")).to be_empty
+    expect_no_page_overflow(list)
   end
 
   # Controls stay in DOM order, inside the content column, on exactly `rows` rows.
@@ -139,7 +171,7 @@ RSpec.describe "Mobile layout" do
         visit lease_path(lease)
         expect_no_page_overflow("lease statement")
         expect(page).to have_css(".lease-statement-list .resource-item", count: 4)
-        expect_statement_icons_pinned
+        expect_row_icons_pinned(".lease-statement-list")
         boxes_of(".lease-statement-list .resource-col-header > :last-child").each do |box|
           expect(box["width"]).to be >= 128, "description box is #{box['width']}px wide at #{w}"
         end
@@ -191,6 +223,7 @@ RSpec.describe "Mobile layout" do
       each_phone do |w|
         visit versions_path
         expect_no_page_overflow("audit trail")
+        expect_row_icons_pinned(".version-list")
         next if w >= 1024
 
         page.execute_script("document.querySelector('.version-list').scrollLeft = 99999")
@@ -437,6 +470,28 @@ RSpec.describe "Mobile layout" do
         expect(cell_overflows(".version-list .version-item")).to be_empty
         expect(computed_style(".version-list", "overflowX")).to eq("hidden")
         expect(page).to have_text(long_name)
+        expect_row_icons_pinned(".version-list")
+      end
+
+      it "keeps every table-view row icon at 32px with long names at #{w}" do
+        resize_to(w, 800)
+        seed_long_named_rows
+        {
+          properties_path => ".property-list",
+          leases_path => ".lease-list",
+          invoices_path => ".invoice-list",
+          payments_path => ".payment-list",
+          tenants_path => ".tenant-list",
+          owners_path => ".owner-list"
+        }.each do |path, list|
+          visit path
+          show_table_view
+          expect_table_list_icons_pinned(list)
+        end
+
+        visit users_path
+        show_table_view
+        expect_table_list_icons_pinned(".user-list", icon: ".resource-item-avatar")
       end
 
       it "keeps line-item tables fitting without scrolling at #{w}" do
@@ -482,7 +537,7 @@ RSpec.describe "Mobile layout" do
         visit lease_path(lease)
         expect(page).to have_css(".lease-statement-list .resource-item", count: 3)
         expect(page).to have_text(long_number)
-        expect_statement_icons_pinned
+        expect_row_icons_pinned(".lease-statement-list")
         expect_columns_aligned(".lease-statement-list")
         expect(cell_overflows(".lease-statement-list .resource-item")).to be_empty
         expect(computed_style(".lease-statement-list", "overflowX")).to eq("hidden")
