@@ -9,6 +9,11 @@ class Lease
     # advisory lock in the same database.
     RENEWAL_LINK_LOCK_KEY = 0x4C656173
 
+    # The leases the acting user may name as the lease theirs renews. nil
+    # means "no limit", which keeps factories, seeds, the console and
+    # renewals working as before.
+    attr_accessor :selectable_renewal_sources
+
     included do
       belongs_to :renewed_from, class_name: "Lease", optional: true, inverse_of: :renewal
       has_one :renewal, class_name: "Lease", foreign_key: :renewed_from_id, dependent: :nullify,
@@ -33,6 +38,16 @@ class Lease
                  .merge(start_date: new_start, rent_amount: old_lease.current_rent_at(new_start),
                         enhancement_type: :inherit, enhancement_amount: nil)
       end
+    end
+
+    # Whether the lease this one renews is one the acting user may name. A
+    # link the lease already has is not checked again; only a new or a
+    # changed one is.
+    def renewal_source_selectable?
+      return true if selectable_renewal_sources.nil? || renewed_from.nil?
+      return true unless new_record? || will_save_change_to_renewed_from_id?
+
+      selectable_renewal_sources.exists?(id: renewed_from_id)
     end
 
     private
@@ -108,6 +123,7 @@ class Lease
 
     def renewable_source?
       return false if renewed_from.blank?
+      return false unless renewal_source_selectable?
       return false unless same_owner?
 
       !renewal_chain_loops?

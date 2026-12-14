@@ -19,7 +19,7 @@ class Lease
                                          numericality: { greater_than_or_equal_to: 0 }
       validates :enhancement_amount, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true,
                                      unless: :inherit?
-      validates :renewed_from, presence: true, if: :inherit?
+      validate :inheriting_lease_has_renewal_source, if: :inherit?
       validates :tax_rate, numericality: { greater_than_or_equal_to: 0, less_than_or_equal_to: 100 }, allow_nil: true
     end
 
@@ -78,6 +78,16 @@ class Lease
       return 0 unless security_deposit_value&.positive?
 
       security_deposit_months? ? rent_amount * security_deposit_value : security_deposit_value
+    end
+
+    private
+
+    # A lease the acting user may not name counts as no lease, so the answer
+    # is the same for both. The check itself lives in Lease::Renewable.
+    def inheriting_lease_has_renewal_source
+      return if renewed_from.present? && renewal_source_selectable?
+
+      errors.add(:renewed_from, :blank)
     end
   end
 end

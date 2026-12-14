@@ -36,6 +36,7 @@ class LeasesController < ApplicationController
     authorize @lease
     limit_lease_property_choices(@lease)
     limit_lease_choices(@lease)
+    limit_renewal_sources(@lease)
 
     if @lease.save
       respond_created(@lease) { redirect_to @lease, notice: t(".success") }
@@ -49,6 +50,7 @@ class LeasesController < ApplicationController
     authorize @lease
     limit_lease_property_choices(@lease)
     limit_lease_choices(@lease)
+    limit_renewal_sources(@lease)
     if @lease.update(lease_params)
       respond_updated(@lease) { redirect_to @lease, notice: t(".success") }
     else
@@ -80,6 +82,13 @@ class LeasesController < ApplicationController
   # scope is refused, with the same error as a tenant that does not exist.
   def limit_lease_choices(lease)
     lease.selectable_tenants = policy_scope(Tenant)
+  end
+
+  # The leases the acting user may name as the lease theirs renews. A lease
+  # outside this scope is refused, with the same error as a lease that does
+  # not exist.
+  def limit_renewal_sources(lease)
+    lease.selectable_renewal_sources = policy_scope(Lease)
   end
 
   def lease_params

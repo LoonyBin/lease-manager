@@ -288,6 +288,30 @@ RSpec.describe "Leases" do
         @foreign_property ||= create(:property, name: "Zebra Secret Tower", address: "99 Hidden Lane")
       end
 
+      # A lease of another owner: the user cannot see it.
+      def foreign_lease
+        @foreign_lease ||= create(:lease)
+      end
+
+      # An id that no lease has. The leases that exist are asked for first, so
+      # the id is above every id in the database.
+      def missing_lease_id
+        foreign_lease
+        own_lease
+        Lease.maximum(:id).to_i + 1000
+      end
+
+      # An id that no property has.
+      def missing_property_id
+        Property.maximum(:id).to_i + 1
+      end
+
+      # The JSON body of a lease that renews the given lease, with the given
+      # other attributes.
+      def renewal_body(renewed_from_id, **attributes)
+        patch_lease_over_json(own_lease, attributes.merge(renewed_from_id: renewed_from_id))
+      end
+
       # A property of another owner that the user can only see through a
       # tenant of their own.
       def landlord_property
@@ -452,6 +476,45 @@ RSpec.describe "Leases" do
         unknown_body = json_body_with_quantity(Property.maximum(:id).to_i + 1, 0)
 
         expect(refused_body).to eq(unknown_body)
+      end
+
+      # A lease the user may not see must be refused like a lease that does
+      # not exist. The bodies are compared as strings, so the order of the
+      # keys and of the messages counts as well.
+      it "gives a lease the user may not see the same JSON body as a missing one when the property does not exist",
+         :aggregate_failures do
+        hidden_body = renewal_body(foreign_lease.id, property_id: missing_property_id)
+        missing_body = renewal_body(missing_lease_id, property_id: missing_property_id)
+
+        expect(hidden_body).to eq(missing_body)
+        expect(hidden_body).to include("is not a lease that can be renewed")
+      end
+
+      it "gives a lease the user may not see the same JSON body as a missing one when the property is refused",
+         :aggregate_failures do
+        hidden_body = renewal_body(foreign_lease.id, property_id: foreign_property.id)
+        missing_body = renewal_body(missing_lease_id, property_id: foreign_property.id)
+
+        expect(hidden_body).to eq(missing_body)
+        expect(hidden_body).to include("is not a lease that can be renewed")
+      end
+
+      it "gives a lease the user may not see the same JSON body as a missing one when the lease inherits",
+         :aggregate_failures do
+        hidden_body = renewal_body(foreign_lease.id, enhancement_type: "inherit")
+        missing_body = renewal_body(missing_lease_id, enhancement_type: "inherit")
+
+        expect(hidden_body).to eq(missing_body)
+        expect(hidden_body).to include("is not a lease that can be renewed")
+      end
+
+      it "still lets a user renew a lease of an owner they manage", :aggregate_failures do
+        source = create(:lease, property: second_owned_property, start_date: "2024-01-01")
+
+        patch lease_path(own_lease), params: { lease: { renewed_from_id: source.id } }
+
+        expect(response).to redirect_to(lease_path(own_lease))
+        expect(own_lease.reload.renewed_from_id).to eq(source.id)
       end
 
       it "accepts another property of an owner the user manages", :aggregate_failures do
