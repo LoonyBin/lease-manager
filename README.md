@@ -185,10 +185,16 @@ Unhandled exceptions from the website and from the Solid Queue worker are
 reported to Sentry, so that a release which boots but is broken behind the
 sign-in page says so instead of waiting to be noticed.
 
-**It is inert until someone sets `SENTRY_DSN` on the host.** Without that
-variable the gems load, the middleware sees an uninitialised client and passes
-every request straight through; nothing is collected and nothing is sent. It is
-also never enabled outside production.
+**It is on in production.** `SENTRY_DSN` is set on the Dokku host, so a new
+error reaches Sentry, and Sentry's default alert rule emails the account owner
+about it. Repeats are grouped, so an error storm is one entry with a counter
+rather than hundreds of emails.
+
+Without that variable — on a rebuilt host, say — the gems load, the middleware
+sees an uninitialised client and passes every request straight through; nothing
+is collected and nothing is sent. It is also never enabled outside production.
+
+If the host is rebuilt, set it again:
 
 ```bash
 dokku config:set lease-manager SENTRY_DSN='https://…@…ingest.de.sentry.io/…'

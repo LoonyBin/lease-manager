@@ -191,11 +191,11 @@ Optional vars the application reads, all with working defaults — see
 `API_RATE_LIMIT_PERIOD` (`300` seconds).
 
 `SENTRY_DSN` is optional in the sense that the application boots and serves without it, but setting
-it is what makes the app report its own errors — error reporting is inert until it is set, and only
-ever active in production (`lib/error_reporting/setup.rb`). A rebuilt host that omits it runs
-perfectly and tells nobody when a signed-in page starts failing, which is invisible to every check
-in this document. Set it on a rebuild. `SENTRY_RELEASE` is optional alongside it and only tags
-events with a version.
+it is what makes the app report its own errors, and it **is set on the current host**: error
+reporting is on in production, and only ever active there (`lib/error_reporting/setup.rb`). A
+rebuilt host that omits it runs perfectly and tells nobody when a signed-in page starts failing,
+which is invisible to every check in this document. Set it on a rebuild. `SENTRY_RELEASE` is
+optional alongside it and only tags events with a version.
 
 ### `config/master.key` is owned by the repository owner
 
