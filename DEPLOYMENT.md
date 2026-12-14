@@ -328,11 +328,12 @@ the first redirect to `/login`. Either way the run fails and the alert opens.
 
 **The cadence is much slower than the cron line suggests.** The workflow asks for a run every five
 minutes (`cron: '2-57/5 * * * *'`), but GitHub's scheduler is under no obligation to keep that
-promise. Reading the run list from 4 November to 13 December 2026: 116 scheduled runs, all passing,
-with gaps of 3 hours 20 minutes at the shortest, about 7 hours at the median and 25 hours 24 minutes
-at the longest (2 to 3 December, when it went more than a day without running). It usually runs
-every 5 to 11 hours; 18 of the 115 gaps were longer than 11. Roughly 11,000 runs were requested over
-that period and 116 happened. Treat it as a backstop, never as detection in minutes. It catches what
+promise. Reading the run list (`gh run list --workflow uptime.yml --event schedule --limit 300`) for
+runs created from 4 November up to, but not including, 14 December 2026: 118 scheduled runs, all
+passing, with 117 gaps between them. The shortest gap was 3 hours 20 minutes, the median 7 hours 19
+minutes and the longest 25 hours 24 minutes (2 to 3 December, when it went more than a day without
+running). It usually runs every 5 to 11 hours; 16 of the 117 gaps were longer than 11. Roughly
+11,000 runs were requested over that period and 118 happened. Treat it as a backstop, never as detection in minutes. It catches what
 the outside monitor might miss — a page that answers `200` with the wrong content, a stopped worker
 — but hours late.
 
@@ -759,7 +760,8 @@ fetches the origin over HTTP again — forever. That is how the 2026-10 outage s
 to Full (strict), so on a healthy site this is not the current state; confirm the effective mode in
 the Cloudflare dashboard rather than assuming it.
 
-UptimeRobot reports this as down, with a timeout as the reason.
+UptimeRobot reported a 100-redirect chain as down, with "Connection Timeout" as the reason. A loop
+back to the same URL is expected to fail the same way, but that has not been tested.
 
 **Fix:** first verify the origin certificate. This request goes straight to the origin. curl exits
 non-zero if the certificate chain, the hostname or the validity dates are wrong (exit code 60 means an
@@ -839,8 +841,9 @@ Recorded here so a reader is not misled by omission:
   [Disaster recovery procedure — not yet written](#disaster-recovery-procedure--not-yet-written).
 - **Fast detection has untested corners.** Only the outside monitor checks every few minutes. It
   reported a 100-redirect chain as down, but a loop back to the same URL is untested, its recovery
-  email is untested, and it would not notice a `200` with the wrong content. The GitHub check covers
-  these, but only hours later. See [Uptime monitoring](#uptime-monitoring).
+  email is untested, and it would not notice a `200` with the wrong content. The GitHub check can
+  catch a wrong-content `200` or a same-URL loop, but only hours later; it does not check that
+  UptimeRobot's emails are delivered. See [Uptime monitoring](#uptime-monitoring).
 - **The outside monitor's own failure is silent.** Nothing tells us if it stops, and the free tier
   can be reduced without notice.
 - **The fast check does not watch the worker.** `/health/ready` does not cover the `worker` process,
