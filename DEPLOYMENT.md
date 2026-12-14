@@ -20,7 +20,7 @@ that actually exists today. If you are recovering the service, start at
 | Build | The repository `Dockerfile` (Dokku's dockerfile builder) |
 | Processes | `Procfile` — `web` (Thruster + Rails) and `worker` (Solid Queue) |
 | Deploy trigger | `.github/workflows/deploy.yml`, on a successful CI run on `main` |
-| Monitoring | UptimeRobot on `/health/ready` every 5 min; GitHub `Uptime` workflow as a slow backstop, observed every 3–11 h in November 2026 — see [Uptime monitoring](#uptime-monitoring) |
+| Monitoring | UptimeRobot on `/health/ready` every 5 min; GitHub `Uptime` workflow as a slow backstop, usually every 5–11 h, once more than a day apart — see [Uptime monitoring](#uptime-monitoring) |
 | File storage | Backblaze B2 bucket `lease-manager` (see `config/storage.yml`) |
 
 ---
@@ -274,7 +274,7 @@ SELECT id, created_at FROM solid_queue_failed_executions ORDER BY created_at DES
 Two independent checks watch the public site, and neither of them needs anybody to merge anything:
 
 - the **outside monitor** is the fast one, checking every five minutes;
-- the **GitHub `Uptime` workflow** is the slow backstop, running every few hours.
+- the **GitHub `Uptime` workflow** is the slow backstop, running every few hours, and sometimes less often.
 
 ### The outside monitor
 
@@ -284,9 +284,33 @@ monitor named "Lease Manager readiness". It is a plain **HTTP** monitor on
 email to the account owner's address.
 
 Its settings live in that account, not in this repository, so nobody working here can read or
-change them from the code. UptimeRobot follows redirects by default and does not document what it
-reports for an endless redirect, so **this monitor may report a redirect loop as healthy** — which
-is exactly what went unnoticed during the October 2026 outage.
+change them from the code. It follows redirects and reports the site as down on a non-2xx status
+(a failed readiness check returns `503`), a timeout, or a redirect chain it cannot finish.
+
+**What has been proven.** On 2026-12-14 a temporary monitor on `https://httpbin.org/redirect/100`
+(a chain of 100 redirects) was reported down with the reason "Connection Timeout", and the alert
+email reached the repository owner within minutes and not in spam. That is the nearest available
+test of the October 2026 outage, when every URL redirected to itself.
+
+**What has not been proven:**
+
+- A redirect loop back to the *same* URL. No public URL does this, and production must not be
+  broken to test it. The 100-hop chain is the closest stand-in.
+- The recovery ("up") email.
+- A page that answers `200` with the wrong content. This is a plain HTTP monitor with no keyword,
+  so it would report healthy. The GitHub check notices only when the body lacks a marker it
+  matches: `"status":"ok"` on `/health/ready` or `/auth/google_oauth2` on `/login`. A body that
+  contains a marker passes, even when the rest of the body is wrong.
+
+**Its own failure is silent.** If UptimeRobot stops checking, reduces the free account (its
+fair-use terms allow this without notice) or fails to send, nothing tells us, and nobody except the
+account owner can see its settings or history.
+
+#### Drill
+
+Create a temporary monitor on a URL that fails, such as `https://httpbin.org/redirect/100` or
+`https://lease-manager.loonyb.in/alert-drill/health/ready` (which returns `404`), and wait for the
+"down" email. Delete the monitor afterwards. Last proven: 2026-12-14.
 
 ### The GitHub uptime check
 
@@ -306,11 +330,14 @@ the first redirect to `/login`. Either way the run fails and the alert opens.
 
 **The cadence is much slower than the cron line suggests.** The workflow asks for a run every five
 minutes (`cron: '2-57/5 * * * *'`), but GitHub's scheduler is under no obligation to keep that
-promise. Reading the run list for November 2026: 88 scheduled runs between 4 and 29 November, all
-of them passing, with gaps of 3 hours 20 minutes at the shortest, 6 hours 48 minutes at the median
-and 10 hours 51 minutes at the longest. Roughly 7,000 runs were requested over that period and 88
-happened. This check therefore catches what the outside monitor might miss — a redirect loop, a
-stopped worker — but hours late.
+promise. Reading the run list (`gh run list --workflow uptime.yml --event schedule --limit 300`) for
+runs created from 4 November up to, but not including, 14 December 2026: 118 scheduled runs, all
+passing, with 117 gaps between them. The shortest gap was 3 hours 20 minutes, the median 7 hours 19
+minutes and the longest 25 hours 24 minutes (2 to 3 December, when it went more than a day without
+running). It usually runs every 5 to 11 hours; 16 of the 117 gaps were longer than 11. Roughly
+11,000 runs were requested over that period and 118 happened. Treat it as a backstop, never as detection in minutes. It catches what
+the outside monitor might miss — a page that answers `200` with the wrong content, a stopped worker
+— but hours late.
 
 The workflow file is `.github/workflows/uptime.yml`; the script it calls to raise the alert is
 `bin/alert-notify`, which serves both this alert and the deploy alert.
@@ -352,7 +379,20 @@ hours later. If a drill passes, the notify job fails with "Drill passed unexpect
 tested."
 
 Drill [#286](https://github.com/LoonyBin/lease-manager/issues/286) on 4 November 2026 proved that
-the drill alert and its recovery notice reach the repository owner.
+the drill alert and its recovery notice reach the repository owner. The outside monitor has its own
+drill, described above, last proven on 2026-12-14.
+
+### Limits
+
+| Failure | What happens |
+|---|---|
+| UptimeRobot stops checking, the free account is reduced, or its email fails | Nothing tells us. The GitHub check catches an outage hours late |
+| GitHub delays, drops or disables scheduled runs (including after 60 days without repository activity) | The backstop stops silently. UptimeRobot is unaffected |
+| Both stop | No alert at all |
+| A page answers `200` with the wrong content | UptimeRobot does not notice. The GitHub check does, hours later, only if the body lacks its marker (`"status":"ok"` on `/health/ready`, `/auth/google_oauth2` on `/login`) |
+| A redirect loop back to the same URL | Untested on UptimeRobot. The GitHub check catches it, hours later |
+| The UptimeRobot recovery email | Untested |
+| The recipient is away, or email is filtered | Nobody else is told. There is one recipient |
 
 ---
 
@@ -722,6 +762,9 @@ fetches the origin over HTTP again — forever. That is how the 2026-10 outage s
 to Full (strict), so on a healthy site this is not the current state; confirm the effective mode in
 the Cloudflare dashboard rather than assuming it.
 
+UptimeRobot reported a 100-redirect chain as down, with "Connection Timeout" as the reason. A loop
+back to the same URL is expected to fail the same way, but that has not been tested.
+
 **Fix:** first verify the origin certificate. This request goes straight to the origin. curl exits
 non-zero if the certificate chain, the hostname or the validity dates are wrong (exit code 60 means an
 untrusted or expired certificate). curl does not treat a redirect as a failure, so the command also
@@ -798,9 +841,13 @@ Recorded here so a reader is not misled by omission:
 - **No scheduled off-host database backup, and no rehearsed restore.** The largest gap here, and the
   only one that can lose data outright. Still open work. See
   [Disaster recovery procedure — not yet written](#disaster-recovery-procedure--not-yet-written).
-- **Fast detection may miss a redirect loop.** Only the outside monitor checks every few minutes, and
-  as a plain HTTP check it may report a redirect loop as healthy. The GitHub check catches the loop
-  too, but only hours later. See [Uptime monitoring](#uptime-monitoring).
+- **Fast detection has untested corners.** Only the outside monitor checks every few minutes. It
+  reported a 100-redirect chain as down, but a loop back to the same URL is untested, its recovery
+  email is untested, and it would not notice a `200` with the wrong content. The GitHub check can
+  catch a wrong-content `200` or a same-URL loop, but only hours later; it does not check that
+  UptimeRobot's emails are delivered. See [Uptime monitoring](#uptime-monitoring).
+- **The outside monitor's own failure is silent.** Nothing tells us if it stops, and the free tier
+  can be reduced without notice.
 - **The fast check does not watch the worker.** `/health/ready` does not cover the `worker` process,
   so a stopped worker is caught only by the GitHub check, hours later.
 - **No warning before the certificate expires.** An expired certificate shows up only as failed
