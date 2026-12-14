@@ -224,6 +224,46 @@ RSpec.describe Lease do
     end
   end
 
+  describe "allowed renewal sources" do
+    let(:owned_property) { create(:property) }
+    let(:other_property) { create(:property, owner: owned_property.owner) }
+
+    # A lease of the same owner that the lease below inherits its rent from.
+    def source_lease
+      @source_lease ||= create(:lease, property: other_property, start_date: "2024-01-01")
+    end
+
+    it "rejects a renewal source outside the choices the user may make", :aggregate_failures do
+      lease = build(:lease, property: owned_property, renewed_from: source_lease)
+      lease.selectable_renewal_sources = described_class.none
+
+      expect(lease).not_to be_valid
+      expect(lease.errors[:renewed_from]).to include("is not a lease that can be renewed")
+    end
+
+    it "refuses an inheriting lease without a renewal source the user may name", :aggregate_failures do
+      lease = build(:lease, property: owned_property, renewed_from: source_lease,
+                            enhancement_type: :inherit, enhancement_amount: nil)
+      lease.selectable_renewal_sources = described_class.none
+
+      expect(lease).not_to be_valid
+      expect(lease.errors[:renewed_from]).to include("can't be blank")
+    end
+
+    it "accepts any renewal source when no choices are set" do
+      lease = described_class.build_renewal(source_lease)
+
+      expect(lease).to be_valid
+    end
+
+    it "leaves a lease alone when its renewal source did not change" do
+      lease = create(:lease, property: owned_property, renewed_from: source_lease)
+      lease.selectable_renewal_sources = described_class.none
+
+      expect(lease.update(rent_amount: 2000)).to be(true)
+    end
+  end
+
   describe "renewed_from validation" do
     let(:owner) { create(:owner) }
     let(:owned_property) { create(:property, owner: owner) }
