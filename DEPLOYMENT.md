@@ -298,7 +298,9 @@ test of the October 2026 outage, when every URL redirected to itself.
   broken to test it. The 100-hop chain is the closest stand-in.
 - The recovery ("up") email.
 - A page that answers `200` with the wrong content. This is a plain HTTP monitor with no keyword,
-  so it would report healthy. Only the GitHub check, which looks at six things, would notice.
+  so it would report healthy. The GitHub check notices only when the body lacks a marker it
+  matches: `"status":"ok"` on `/health/ready` or `/auth/google_oauth2` on `/login`. A body that
+  contains a marker passes, even when the rest of the body is wrong.
 
 **Its own failure is silent.** If UptimeRobot stops checking, reduces the free account (its
 fair-use terms allow this without notice) or fails to send, nothing tells us, and nobody except the
@@ -387,7 +389,7 @@ drill, described above, last proven on 2026-12-14.
 | UptimeRobot stops checking, the free account is reduced, or its email fails | Nothing tells us. The GitHub check catches an outage hours late |
 | GitHub delays, drops or disables scheduled runs (including after 60 days without repository activity) | The backstop stops silently. UptimeRobot is unaffected |
 | Both stop | No alert at all |
-| A page answers `200` with the wrong content | UptimeRobot does not notice. Only the GitHub check does, hours later |
+| A page answers `200` with the wrong content | UptimeRobot does not notice. The GitHub check does, hours later, only if the body lacks its marker (`"status":"ok"` on `/health/ready`, `/auth/google_oauth2` on `/login`) |
 | A redirect loop back to the same URL | Untested on UptimeRobot. The GitHub check catches it, hours later |
 | The UptimeRobot recovery email | Untested |
 | The recipient is away, or email is filtered | Nobody else is told. There is one recipient |
