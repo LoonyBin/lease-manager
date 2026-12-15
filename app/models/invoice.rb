@@ -28,6 +28,7 @@ class Invoice < ApplicationRecord
   validates :date, uniqueness: { scope: :invoice_template_id, conditions: -> { covering } },
                    if: -> { invoice_template_id? && invoice? && date_in_range? }
   validate :invoice_template_belongs_to_lease, if: :invoice_template_id?
+  validate :total_storable, if: :finalized_or_later?
 
   # Ransack allowlist — keep in sync with app/views/invoices/_search.html.haml, _sort.html.haml,
   # and invoices_controller.rb's default sort. total_amount is a ransacker (Invoice::Totals), so it
