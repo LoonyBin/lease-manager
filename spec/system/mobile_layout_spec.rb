@@ -55,17 +55,17 @@ RSpec.describe "Mobile layout" do
     create(:payment, :refund, lease: lease, date: Date.current, amount: 300)
   end
 
-  # Every row of the list keeps its 32px icon, whatever the text beside it.
-  def expect_row_icons_pinned(list, icon: ".resource-item-icon")
+  # Every row of the list keeps its icon at `size` px, whatever the text beside it.
+  def expect_row_icons_pinned(list, icon: ".resource-item-icon", size: 32)
     icons = boxes_of("#{list} .resource-item #{icon}")
     rows = boxes_of("#{list} .resource-item")
     expect(icons.size).to eq(rows.size), "#{list} has #{icons.size} icons for #{rows.size} rows"
-    icons.each { |box| expect_row_icon_is_32px(list, box) }
+    icons.each { |box| expect_row_icon_size(list, box, size) }
   end
 
-  def expect_row_icon_is_32px(list, box)
-    expect(box["width"].round).to eq(32), "#{list} row icon is #{box['width']}×#{box['height']}px"
-    expect(box["height"].round).to eq(32), "#{list} row icon is #{box['width']}×#{box['height']}px"
+  def expect_row_icon_size(list, box, size)
+    expect(box["width"].round).to eq(size), "#{list} row icon is #{box['width']}×#{box['height']}px"
+    expect(box["height"].round).to eq(size), "#{list} row icon is #{box['width']}×#{box['height']}px"
   end
 
   def seed_properties(count)
@@ -94,6 +94,38 @@ RSpec.describe "Mobile layout" do
     admin.update_column(:name, "Admin User") # rubocop:disable Rails/SkipsModelValidations
     admin.update_column(:email, "admin.mae.lee.chan.wong.rao.das@example.com") # rubocop:disable Rails/SkipsModelValidations
     create(:user, name: "Ana Mae Lee Chan Wong Rao Das", email: "ana.mae.lee.chan.wong.rao.das@example.com")
+  end
+
+  # One row per list, with names made of a single long word, so they cannot wrap
+  # on a space or a hyphen. These names run past the edge of their card today.
+  def seed_unbroken_named_rows
+    owner = create(:owner, name: "Sunnysidelakeviewgardenhomesphasetwo")
+    property = create(:property, owner: owner, name: "Sunnysidelakeviewgardenhomesphaseiii")
+    tenant = create(:tenant, name: "MaryAnnLeeChanWongRaoDasIyerMistryBhatia")
+    create(:lease, property: property, tenant: tenant)
+    # The signed-in admin keeps a short name, like in seed_long_named_rows, so
+    # the avatar of the seeded user is the part that gets squeezed.
+    admin.update_column(:name, "Admin User") # rubocop:disable Rails/SkipsModelValidations
+    admin.update_column(:email, "admin.mae.lee.chan.wong.rao.das@example.com") # rubocop:disable Rails/SkipsModelValidations
+    create(:user, name: "AnaMaeLeeChanWongRaoDasMistry", email: "ana.mae.lee.chan.wong.rao.das@example.com")
+  end
+
+  # The seven card-view resource lists, each with the path that shows it.
+  def card_view_lists
+    {
+      properties_path => ".property-list",
+      leases_path => ".lease-list",
+      invoices_path => ".invoice-list",
+      payments_path => ".payment-list",
+      tenants_path => ".tenant-list",
+      owners_path => ".owner-list",
+      users_path => ".user-list"
+    }
+  end
+
+  # Users show initials in an avatar, the other lists show an icon.
+  def card_view_icon(list)
+    list == ".user-list" ? ".resource-item-avatar" : ".resource-item-icon"
   end
 
   # The card/table toggle only shows the table at desktop widths.
@@ -542,6 +574,25 @@ RSpec.describe "Mobile layout" do
         expect(cell_overflows(".lease-statement-list .resource-item")).to be_empty
         expect(computed_style(".lease-statement-list", "overflowX")).to eq("hidden")
         expect(horizontal_slack(".lease-statement-list")).to eq(0)
+      end
+    end
+  end
+
+  describe "card-view row icons" do
+    [[375, 667], [390, 844], [768, 1024], [1024, 800], [1280, 800]].each do |w, h|
+      it "keeps every card-view row icon at 40px beside long names at #{w}" do
+        resize_to(w, h)
+        seed_long_named_rows
+        seed_unbroken_named_rows
+        aggregate_failures do
+          card_view_lists.each do |path, list|
+            visit path
+            expect(page).to have_css("#{list} .resource-list-header", visible: :hidden)
+            expect_row_icons_pinned(list, icon: card_view_icon(list), size: 40)
+            expect(cell_overflows("#{list} .resource-item").grep(/resource-col-header/)).to be_empty
+            expect_no_page_overflow(list)
+          end
+        end
       end
     end
   end
