@@ -42,13 +42,21 @@ class InvoicesController < ApplicationController
     respond_ok { audit_payload }
   end
 
+  # A failed save is answered like every other create in this app: the form
+  # comes back with 422. The default responder answers a failed create with
+  # 200, and Turbo Drive drops a 200 answer to a form post, so the user would
+  # be left with an empty form and no message.
   def create
     authorize_requested_lease
     @invoice = build_invoice
     authorize @invoice
     @invoice.save unless @invoice.persisted?
-    set_form_collections unless @invoice.persisted?
-    respond_with @invoice
+    if @invoice.persisted?
+      respond_with @invoice
+    else
+      set_form_collections
+      respond_invalid(@invoice) { render :new, status: :unprocessable_content }
+    end
   end
 
   def update

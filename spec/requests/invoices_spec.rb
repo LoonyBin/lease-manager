@@ -130,6 +130,13 @@ RSpec.describe "Invoices" do
       expect(response.parsed_body["errors"]).to have_key("line_items.amount")
     end
 
+    it "re-renders the form with the error for a line item amount too large to store", :aggregate_failures do
+      lease
+      expect { post invoices_path, params: too_large_line_params }.not_to change(Invoice, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("too large to store")
+    end
+
     it "redirects to the new invoice on success" do
       post invoices_path, params: valid_params
       expect(response).to redirect_to(invoice_path(Invoice.last))
