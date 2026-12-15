@@ -113,22 +113,22 @@ RSpec.describe "Leases" do
   describe "POST /leases" do
     let(:property) { create(:property) }
     let(:tenant) { create(:tenant) }
+    let(:limit_message) { "must be less than or equal to 99,999,999.99" }
+    let(:valid_attributes) do
+      {
+        property_id: property.id,
+        tenant_id: tenant.id,
+        start_date: "2025-01-01",
+        duration_months: 12,
+        rent_amount: 1000.0,
+        security_deposit_value: 2,
+        enhancement_period_months: 12,
+        enhancement_amount: "5.0",
+        enhancement_type: "percentage"
+      }
+    end
 
     context "with valid parameters" do
-      let(:valid_attributes) do
-        {
-          property_id: property.id,
-          tenant_id: tenant.id,
-          start_date: "2025-01-01",
-          duration_months: 12,
-          rent_amount: 1000.0,
-          security_deposit_value: 2,
-          enhancement_period_months: 12,
-          enhancement_amount: "5.0",
-          enhancement_type: "percentage"
-        }
-      end
-
       it "creates a new Lease" do
         expect do
           post leases_path, params: { lease: valid_attributes }
@@ -152,6 +152,22 @@ RSpec.describe "Leases" do
         expect do
           post leases_path, params: { lease: { rent_amount: "" } }
         end.not_to change(Lease, :count)
+      end
+
+      it "refuses a rent above the limit", :aggregate_failures do
+        expect do
+          post leases_path, params: { lease: valid_attributes.merge(rent_amount: "100000000") }
+        end.not_to change(Lease, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include(limit_message)
+      end
+
+      it "answers 422 with the rent error as JSON", :aggregate_failures do
+        params = { lease: valid_attributes.merge(rent_amount: "100000000") }
+
+        expect { post leases_path(format: :json), params: params }.not_to change(Lease, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]["rent_amount"]).to include(limit_message)
       end
     end
   end
