@@ -767,6 +767,7 @@ body.versions [data-nav="versions"] {
 .resource-item-icon {
   width: 2.5rem;
   height: 2.5rem;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -779,6 +780,7 @@ body.versions [data-nav="versions"] {
 .resource-item-avatar {
   width: 2.5rem;
   height: 2.5rem;
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -787,6 +789,13 @@ body.versions [data-nav="versions"] {
   border-radius: 9999px;
   font-size: 0.875rem;
   font-weight: 600;
+}
+
+/* The name beside the row icon wraps, even inside a long unbroken word, so
+   the icon keeps its size and the name stays inside its card. */
+.resource-col-header > :not(.resource-item-icon):not(.resource-item-avatar) {
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 /* Title link */
