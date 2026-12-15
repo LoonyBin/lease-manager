@@ -12,6 +12,31 @@ RSpec.describe LineItem do
     it { is_expected.to validate_presence_of(:category) }
     it { is_expected.to validate_presence_of(:amount) }
     it { is_expected.to validate_numericality_of(:amount) }
+
+    it "accepts the largest amount the amount column can store", :aggregate_failures do
+      expect(build(:line_item, amount: 99_999_999.99)).to be_valid
+      expect(build(:line_item, amount: -99_999_999.99)).to be_valid
+    end
+
+    it "rejects an amount the amount column cannot store", :aggregate_failures do
+      line_item = build(:line_item, amount: 100_000_000)
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount]).to include(a_string_including("too large to store"))
+    end
+
+    it "rejects an amount below the smallest value the amount column can store" do
+      expect(build(:line_item, amount: -100_000_000)).not_to be_valid
+    end
+
+    it "rejects an amount that rounds above the largest storable value" do
+      expect(build(:line_item, amount: "99999999.995")).not_to be_valid
+    end
+
+    it "still reports a non-number once", :aggregate_failures do
+      line_item = build(:line_item, amount: "abc")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount]).to eq(["is not a number"])
+    end
   end
 
   describe "#tax_amount" do

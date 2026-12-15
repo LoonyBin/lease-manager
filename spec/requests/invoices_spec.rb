@@ -92,6 +92,11 @@ RSpec.describe "Invoices" do
       { invoice: { lease_id: lease.id, date: Date.current.beginning_of_month.iso8601,
                    status: "draft", document_type: "invoice" } }
     end
+    let(:too_large_line_params) do
+      { invoice: valid_params[:invoice].merge(
+        line_items_attributes: { "0" => { name: "Huge", amount: "100000000", tax_rate: 0, category: "other" } }
+      ) }
+    end
 
     context "with document_type credit_note" do
       it "creates a credit note", :aggregate_failures do
@@ -116,6 +121,13 @@ RSpec.describe "Invoices" do
       expect do
         post invoices_path, params: { invoice: valid_params[:invoice].merge(date: "5874898-01-01") }
       end.not_to change(Invoice, :count)
+    end
+
+    it "answers 422, not a server error, for a line item amount too large to store", :aggregate_failures do
+      lease
+      expect { post invoices_path(format: :json), params: too_large_line_params }.not_to change(Invoice, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["errors"]).to have_key("line_items.amount")
     end
 
     it "redirects to the new invoice on success" do
@@ -278,6 +290,20 @@ RSpec.describe "Invoices" do
         params = { invoice: { line_items_attributes: { "0" => { name: "New Fee", amount: 250, tax_rate: 10,
                                                                 category: "other" } } } }
         expect { patch invoice_path(invoice), params: params }.to change(LineItem, :count).by(1)
+      end
+    end
+
+    context "when a line item amount is too large to store" do
+      let!(:invoice) { create(:invoice) }
+      let(:params) do
+        { invoice: { line_items_attributes: { "0" => { name: "Huge", amount: "100000000", tax_rate: 0,
+                                                       category: "other" } } } }
+      end
+
+      it "answers 422, not a server error, and shows the error on the form", :aggregate_failures do
+        expect { patch invoice_path(invoice), params: params }.not_to change(LineItem, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("too large to store")
       end
     end
 
