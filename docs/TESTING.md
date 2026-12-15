@@ -22,21 +22,27 @@
 
 ### One-time setup (fresh checkout)
 
-The system specs load the Tailwind stylesheet, and that stylesheet is built from
-the Node packages listed in `package.json`. On a fresh checkout, run these two
-commands once before the first test run:
+The system specs load the Tailwind stylesheet. Tailwind comes from the
+`tailwindcss-rails` gem, and the daisyUI plugin comes from the Node packages
+listed in `package.json`. On a fresh checkout, run these commands once before
+the first test run:
 
 ```bash
-# Install the Node packages (Tailwind, daisyUI)
+# Install the Ruby gems and prepare the database (without starting the server)
+bin/setup --skip-server
+
+# Install the Node packages (daisyUI, Stimulus)
 npm install
 
 # Build the Tailwind stylesheet
 bin/rails tailwindcss:build
 ```
 
-Without `npm install`, `bin/rails tailwindcss:build` fails with
-`Can't resolve 'daisyui'`. Without the built stylesheet, every spec that
-renders a page fails with `The asset 'tailwind.css' was not found in the load path`.
+Without installed gems, `bin/rails tailwindcss:build` stops at Bundler with
+`Could not find <gem> ... in locally installed gems`. Without `npm install`,
+the build fails with `Can't resolve 'daisyui'`. Without the built stylesheet,
+every spec that renders a page fails with
+`The asset 'tailwind.css' was not found in the load path`.
 
 ### Automated Suite
 

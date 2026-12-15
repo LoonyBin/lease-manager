@@ -9,6 +9,11 @@ RSpec.describe "documented commands" do # rubocop:disable RSpec/DescribeClass
   let(:root) { File.expand_path("../..", __dir__) }
   let(:documented_files) { ["README.md", "docs/TESTING.md"] }
   let(:bin_script) { %r{(?<![/\w])bin/(?<script>[A-Za-z0-9_-]+)} }
+  let(:fresh_checkout_setup) do
+    testing = read_doc("docs/TESTING.md")
+
+    testing[/### One-time setup \(fresh checkout\).*?^```bash\n(.*?)^```/m, 1]
+  end
 
   def read_doc(file)
     File.read(File.join(root, file), encoding: "UTF-8")
@@ -41,5 +46,9 @@ RSpec.describe "documented commands" do # rubocop:disable RSpec/DescribeClass
     testing = read_doc("docs/TESTING.md")
 
     expect(testing).to include("bundle exec rspec")
+  end
+
+  it "installs the gems before it tells the reader to build the stylesheet" do
+    expect(fresh_checkout_setup).to match(%r{bin/setup --skip-server.*bin/rails tailwindcss:build}m)
   end
 end
