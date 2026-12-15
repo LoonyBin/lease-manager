@@ -11,7 +11,7 @@
 
 ## Tooling
 - **Framework**: RSpec
-- **Browsers**: Headless Chrome via Cuprite (`spec/system`, test group only). Chrome must be installed; a missing browser fails the specs rather than skipping them. Build Tailwind first (`bin/rails tailwindcss:build`).
+- **Browsers**: Headless Chrome via Cuprite (`spec/system`, test group only). Chrome must be installed; a missing browser fails the specs rather than skipping them. Build Tailwind first (`npm install`, then `bin/rails tailwindcss:build`).
 - **Fixture Replacement**: FactoryBot
 - **Coverage**: SimpleCov (Run `open coverage/index.html` after tests).
 - **Security**: Brakeman (Static analysis).
@@ -20,14 +20,36 @@
 
 ## Running Tests
 
+### One-time setup (fresh checkout)
+
+The system specs load the Tailwind stylesheet, and that stylesheet is built from
+the Node packages listed in `package.json`. On a fresh checkout, run these two
+commands once before the first test run:
+
+```bash
+# Install the Node packages (Tailwind, daisyUI)
+npm install
+
+# Build the Tailwind stylesheet
+bin/rails tailwindcss:build
+```
+
+Without `npm install`, `bin/rails tailwindcss:build` fails with
+`Can't resolve 'daisyui'`. Without the built stylesheet, every spec that
+renders a page fails with `The asset 'tailwind.css' was not found in the load path`.
+
 ### Automated Suite
+
+This repository has no `bin/rspec` binstub. Run the suite with
+`bundle exec rspec`, the command CI runs:
+
 ```bash
 # Run all specs
-bin/rspec
+bundle exec rspec
 
 # Run specific type
-bin/rspec spec/models
-bin/rspec spec/system
+bundle exec rspec spec/models
+bundle exec rspec spec/system
 
 # Guard (Watch mode)
 bundle exec guard
@@ -53,7 +75,7 @@ When manually testing or running browser specs that require login:
 
 ## Quality Gates
 Before pushing code, ensure the following pass locally:
-1. `bin/rspec` (All tests green)
+1. `bundle exec rspec` (All tests green)
 2. `bin/rubocop` (No style offenses)
 3. `bin/brakeman` (No security warnings)
 
