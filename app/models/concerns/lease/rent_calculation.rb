@@ -4,11 +4,19 @@ class Lease
   module RentCalculation
     extend ActiveSupport::Concern
 
+    # Largest rent a lease may be given. Rent is the base of every invoice
+    # amount, and the columns those amounts are stored in are decimal(10,2),
+    # whose largest value is 99,999,999.99. The rent column itself has no
+    # precision limit, so without this bound it would accept a number of any
+    # length.
+    MAX_RENT_AMOUNT = BigDecimal("99999999.99")
+
     included do
       enum :enhancement_type, { percentage: 0, fixed: 1, inherit: 2 }
       enum :security_deposit_type, { months: 0, fixed: 1 }, prefix: :security_deposit
 
       validates :rent_amount, presence: true, numericality: { greater_than: 0 }
+      validate :rent_amount_within_limit, if: :will_save_change_to_rent_amount?
       # Rent is compounded once per period, so the lease length bounds that work.
       validates :duration_months, numericality: { less_than_or_equal_to: 1200 }, allow_nil: true
       # Periods are counted from start_date, so the start and termination dates are held
@@ -81,6 +89,22 @@ class Lease
     end
 
     private
+
+    # The rent may not be set above the largest value the money columns can
+    # hold. A rent that is not a number is left to the numericality
+    # validation, so that such a rent is reported once and not twice.
+    #
+    # The bound is checked only when the rent changes. A lease that is already
+    # stored above it keeps working: an edit of another field, a termination,
+    # an archive, and the termination a renewal performs on the lease it
+    # renews all save the lease without touching its rent.
+    def rent_amount_within_limit
+      return if rent_amount.nil?
+      return if errors.of_kind?(:rent_amount, :not_a_number)
+      return if rent_amount <= MAX_RENT_AMOUNT
+
+      errors.add(:rent_amount, :less_than_or_equal_to, count: "99,999,999.99")
+    end
 
     # A lease the acting user may not name counts as no lease, so the answer
     # is the same for both. The check itself lives in Lease::Renewable.

@@ -130,6 +130,86 @@ RSpec.describe Lease do
         expect(lease.errors[:terminated_on]).to include("must be after the start date")
       end
     end
+
+    describe "rent amount limit" do
+      let(:limit_message) { "must be less than or equal to 99,999,999.99" }
+
+      it "accepts the largest rent the money columns can hold", :aggregate_failures do
+        lease = build(:lease, rent_amount: "99999999.99")
+
+        expect(lease).to be_valid
+        expect(lease.errors[:rent_amount]).to be_empty
+      end
+
+      it "refuses a rent above the limit", :aggregate_failures do
+        lease = build(:lease, rent_amount: "100000000")
+
+        expect(lease).not_to be_valid
+        expect(lease.errors[:rent_amount]).to include(limit_message)
+        expect(lease.errors.of_kind?(:rent_amount, :less_than_or_equal_to)).to be(true)
+      end
+
+      it "refuses a rent above the limit of any length", :aggregate_failures do
+        lease = build(:lease, rent_amount: "9" * 1000)
+
+        expect(lease).not_to be_valid
+        expect(lease.errors[:rent_amount]).to include(limit_message)
+      end
+
+      it "reports a rent that is not a number once", :aggregate_failures do
+        lease = build(:lease, rent_amount: "100000000abc")
+        lease.valid?
+        error_kinds = lease.errors.details[:rent_amount].pluck(:error)
+
+        expect(error_kinds).to include(:not_a_number)
+        expect(error_kinds).not_to include(:less_than_or_equal_to)
+      end
+    end
+  end
+
+  # A lease that was saved before the rent had a limit can hold a rent above
+  # it: the rent column has no precision of its own. Such a lease keeps
+  # working until someone changes its rent.
+  describe "a lease that is already stored above the rent limit" do
+    let(:limit_message) { "must be less than or equal to 99,999,999.99" }
+    let(:lease) do
+      lease = create(:lease, security_deposit_type: :fixed, security_deposit_value: 1000)
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the rent had a limit
+      lease.update_column(:rent_amount, BigDecimal("1e20"))
+      lease.reload
+    end
+
+    it "can be saved when another field changes" do
+      expect(lease.update(quantity: 2)).to be(true)
+    end
+
+    it "can be terminated" do
+      expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(true)
+    end
+
+    it "refuses a new rent above the limit", :aggregate_failures do
+      expect(lease.update(rent_amount: BigDecimal("1e21"))).to be(false)
+      expect(lease.errors[:rent_amount]).to include(limit_message)
+    end
+
+    it "accepts a new rent below the limit" do
+      expect(lease.update(rent_amount: 1000)).to be(true)
+    end
+
+    it "is renewed with a corrected rent", :aggregate_failures do
+      renewal = described_class.build_renewal(lease)
+      renewal.rent_amount = 1000
+
+      expect { renewal.save! }.to change(described_class, :count).by(1)
+      expect(lease.reload.terminated_on).to be_present
+    end
+
+    it "refuses the compounded rent a renewal is built with", :aggregate_failures do
+      renewal = described_class.build_renewal(lease)
+
+      expect(renewal).not_to be_valid
+      expect(renewal.errors[:rent_amount]).to include(limit_message)
+    end
   end
 
   describe "allowed property choices" do
