@@ -37,6 +37,12 @@ RSpec.describe LineItem do
       expect(line_item).not_to be_valid
       expect(line_item.errors[:amount]).to eq(["is not a number"])
     end
+
+    it "still reports a malformed number once", :aggregate_failures do
+      line_item = build(:line_item, amount: "100000000abc")
+      expect(line_item).not_to be_valid
+      expect(line_item.errors[:amount]).to eq(["is not a number"])
+    end
   end
 
   describe "#tax_amount" do
