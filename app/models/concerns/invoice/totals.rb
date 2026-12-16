@@ -68,5 +68,14 @@ class Invoice
         (amount + (amount * (item.tax_rate || 0) / 100)).round(2)
       end
     end
+
+    # The gross total is written to entries.amount and invoices.balance when
+    # the invoice is finalised (sync_initial_entry); both are decimal(10,2).
+    def total_storable
+      return if in_memory_total.abs <= LineItem::MAX_AMOUNT
+
+      errors.add(:base, "Total is too large to finalize: it must not exceed 99,999,999.99. " \
+                        "Split the line items across more than one invoice.")
+    end
   end
 end

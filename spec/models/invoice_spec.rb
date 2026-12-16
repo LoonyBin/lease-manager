@@ -39,6 +39,54 @@ RSpec.describe Invoice do
     it {
       is_expected.to define_enum_for(:document_type).with_values(invoice: 0, credit_note: 1)
     }
+
+    describe "a total too large to store" do
+      let(:lease) { create(:lease) }
+      let(:big_line) { { name: "Big", amount: 60_000_000, tax_rate: 0, category: "other" } }
+
+      def invoice_with_big_lines(invoice)
+        create(:line_item, invoice: invoice, **big_line)
+        create(:line_item, invoice: invoice, **big_line)
+        invoice
+      end
+
+      it "accepts a draft whose total is too large to store", :aggregate_failures do
+        draft = build(:invoice, lease: lease)
+        draft.line_items.build(big_line)
+        draft.line_items.build(big_line)
+        expect(draft.save).to be(true)
+        expect(draft.reload).to be_draft
+      end
+
+      it "refuses to finalise an invoice whose total is too large to store", :aggregate_failures do
+        invoice = invoice_with_big_lines(create(:invoice, lease: lease))
+        expect(invoice.update(status: :finalized)).to be(false)
+        expect(invoice.errors[:base]).to include(a_string_including("too large to finalize"))
+        expect(invoice.reload).to have_attributes(status: "draft", number: nil)
+        expect(invoice.entries.count).to eq(0)
+      end
+
+      it "refuses to finalise a credit note whose total is too large to store", :aggregate_failures do
+        credit_note = invoice_with_big_lines(create(:invoice, :credit_note, lease: lease))
+        expect(credit_note.update(status: :finalized)).to be(false)
+        expect(credit_note.errors[:base]).to include(a_string_including("too large to finalize"))
+        expect(credit_note.reload.status).to eq("draft")
+      end
+
+      it "refuses to finalise when the tax pushes the total over the bound", :aggregate_failures do
+        invoice = create(:invoice, lease: lease)
+        create(:line_item, invoice: invoice, name: "Big", amount: 99_999_999.99, tax_rate: 18, category: "other")
+        expect(invoice.update(status: :finalized)).to be(false)
+        expect(invoice.errors[:base]).to include(a_string_including("too large to finalize"))
+      end
+
+      it "accepts a finalised invoice whose total is exactly the bound", :aggregate_failures do
+        invoice = create(:invoice, lease: lease)
+        create(:line_item, invoice: invoice, name: "Big", amount: 99_999_999.99, tax_rate: 0, category: "other")
+        expect(invoice.update(status: :finalized)).to be(true)
+        expect(invoice.entries.initial.first.amount).to eq(BigDecimal("99999999.99"))
+      end
+    end
   end
 
   describe "date range" do

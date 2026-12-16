@@ -92,6 +92,11 @@ RSpec.describe "Invoices" do
       { invoice: { lease_id: lease.id, date: Date.current.beginning_of_month.iso8601,
                    status: "draft", document_type: "invoice" } }
     end
+    let(:too_large_line_params) do
+      { invoice: valid_params[:invoice].merge(
+        line_items_attributes: { "0" => { name: "Huge", amount: "100000000", tax_rate: 0, category: "other" } }
+      ) }
+    end
 
     context "with document_type credit_note" do
       it "creates a credit note", :aggregate_failures do
@@ -116,6 +121,20 @@ RSpec.describe "Invoices" do
       expect do
         post invoices_path, params: { invoice: valid_params[:invoice].merge(date: "5874898-01-01") }
       end.not_to change(Invoice, :count)
+    end
+
+    it "answers 422, not a server error, for a line item amount too large to store", :aggregate_failures do
+      lease
+      expect { post invoices_path(format: :json), params: too_large_line_params }.not_to change(Invoice, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.parsed_body["errors"]).to have_key("line_items.amount")
+    end
+
+    it "re-renders the form with the error for a line item amount too large to store", :aggregate_failures do
+      lease
+      expect { post invoices_path, params: too_large_line_params }.not_to change(Invoice, :count)
+      expect(response).to have_http_status(:unprocessable_content)
+      expect(response.body).to include("too large to store")
     end
 
     it "redirects to the new invoice on success" do
@@ -281,11 +300,49 @@ RSpec.describe "Invoices" do
       end
     end
 
+    context "when a line item amount is too large to store" do
+      let!(:invoice) { create(:invoice) }
+      let(:params) do
+        { invoice: { line_items_attributes: { "0" => { name: "Huge", amount: "100000000", tax_rate: 0,
+                                                       category: "other" } } } }
+      end
+
+      it "answers 422, not a server error, and shows the error on the form", :aggregate_failures do
+        expect { patch invoice_path(invoice), params: params }.not_to change(LineItem, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("too large to store")
+      end
+    end
+
     context "when finalizing invoice" do
       it "assigns number and allocates payment" do
         invoice = create(:invoice, status: :draft, number: nil)
         patch invoice_path(invoice), params: { invoice: { status: "finalized" } }
         expect(invoice.reload).to have_attributes(status: "finalized", number: be_present)
+      end
+    end
+
+    context "when the invoice total is too large to store" do
+      let!(:invoice) { create(:invoice, status: :draft, number: nil) }
+
+      before do
+        create(:line_item, invoice: invoice, name: "Big", amount: 60_000_000, tax_rate: 0, category: "other")
+        create(:line_item, invoice: invoice, name: "Big", amount: 60_000_000, tax_rate: 0, category: "other")
+      end
+
+      it "answers 422, not a server error, and shows the error on the form", :aggregate_failures do
+        patch invoice_path(invoice), params: { invoice: { status: "finalized" } }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("too large to finalize")
+        expect(invoice.reload.status).to eq("draft")
+        expect(invoice.reload.number).to be_nil
+      end
+
+      it "answers 422 with the base error as JSON", :aggregate_failures do
+        patch invoice_path(invoice, format: :json), params: { invoice: { status: "finalized" } }
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]["base"].join).to include("too large to finalize")
+        expect(invoice.reload.status).to eq("draft")
       end
     end
   end

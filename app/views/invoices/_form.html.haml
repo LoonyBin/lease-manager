@@ -1,6 +1,9 @@
 = simple_form_for(invoice) do |f|
-  = f.error_notification
-  = f.error_notification message: f.object.errors[:base].to_sentence if f.object.errors[:base].present?
+  - if f.object.errors.any?
+    .alert.alert-error.mb-4
+      %ul.list-disc.list-inside
+        - f.object.errors.full_messages.uniq.each do |message|
+          %li= message
   = f.hidden_field :document_type
   = f.hidden_field :invoice_template_id
 
