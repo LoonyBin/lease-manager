@@ -72,6 +72,10 @@ Run the setup script to install dependencies and prepare the database:
 bin/setup
 ```
 
+The script installs the Ruby gems and prepares the database. It does not install
+the Node packages or build the Tailwind stylesheet, which the test suite needs
+(see [Testing](#testing)).
+
 ### Running the Server
 Start the development server (Rails + Tailwind watcher):
 
@@ -91,14 +95,24 @@ For local development, you can use the default Admin account:
 (Note: Authentication uses a developer strategy in non-production environments).
 
 ### Testing
-This project uses RSpec for testing.
+This project uses RSpec for testing. On a fresh checkout, install the Node
+packages and build the Tailwind stylesheet once, because the specs fail without
+that stylesheet:
+
+```bash
+npm install
+bin/rails tailwindcss:build
+```
+
+There is no `bin/rspec` binstub in this repository. Run the tests with
+`bundle exec rspec`, the command CI runs:
 
 ```bash
 # Run all tests
-bin/rspec
+bundle exec rspec
 
 # Run specific file
-bin/rspec spec/models/lease_spec.rb
+bundle exec rspec spec/models/lease_spec.rb
 ```
 
 ### Code Quality
