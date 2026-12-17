@@ -61,6 +61,18 @@ bundle exec rspec spec/system
 bundle exec guard
 ```
 
+The suite stops before running any example if the test database already holds
+rows. Rows written by a `RAILS_ENV=test` runner or console command, or by
+seeding, break specs that count every row. The message names the tables. Clear
+them with:
+
+```bash
+RAILS_ENV=test bin/rails db:test:prepare
+```
+
+The suite also fails at the end of a run that leaves rows behind, which
+catches an example that turns off transactional tests and does not clean up.
+
 ### Git Hooks Enforcements
 The project enforces pre-commit and pre-push Git Hook requirements that guarantee quality before CI execution:
 - **`pre-commit`**: Executes RuboCop styling assessments and essential checks.

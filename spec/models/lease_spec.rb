@@ -435,6 +435,10 @@ RSpec.describe Lease do
   # check at the same time, and together close a cycle between them. The
   # leases have to be committed for a second connection to see them, so this
   # example runs without the surrounding test transaction.
+  #
+  # PaperTrail versions commit too. They carry no name to find them by, so the
+  # cleanup removes them by id: everything above the highest id seen before the
+  # example wrote anything.
   describe "renewed_from validation with concurrent updates" do
     self.use_transactional_tests = false
 
@@ -454,6 +458,15 @@ RSpec.describe Lease do
       Property.where(name: marker).destroy_all
       Tenant.where(name: marker).destroy_all
       Owner.where(name: marker).destroy_all
+    end
+
+    # Wraps the `let!` setup and the `after` cleanup, so the highest id is read
+    # before anything is written and the versions go after the records do.
+    around do |example|
+      last_version_before = PaperTrail::Version.maximum(:id).to_i
+      example.run
+    ensure
+      PaperTrail::Version.where(id: (last_version_before + 1)..).delete_all
     end
 
     # Widens the window between the check and the write, so that both updates
