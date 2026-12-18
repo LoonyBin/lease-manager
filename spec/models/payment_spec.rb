@@ -13,6 +13,32 @@ RSpec.describe Payment do
     it { is_expected.to validate_numericality_of(:amount).is_greater_than(0) }
     it { is_expected.to validate_presence_of(:date) }
     it { is_expected.to validate_presence_of(:mode) }
+
+    describe "amount upper bound" do
+      let(:payment) { build(:payment) }
+
+      it "accepts the largest amount the column holds" do
+        payment.amount = BigDecimal("99999999.99")
+        expect(payment).to be_valid
+      end
+
+      it "refuses an amount above it" do
+        payment.amount = 100_000_000
+        payment.valid?
+        expect(payment.errors[:amount]).to eq(["must be less than or equal to 99999999.99"])
+      end
+
+      it "refuses an amount that rounds above it" do
+        payment.amount = "99999999.995"
+        expect(payment).not_to be_valid
+      end
+
+      it "reports a malformed amount once" do
+        payment.amount = "100000000abc"
+        payment.valid?
+        expect(payment.errors[:amount]).to eq(["is not a number"])
+      end
+    end
   end
 
   describe "enums" do
