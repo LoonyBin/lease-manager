@@ -255,6 +255,22 @@ RSpec.describe Lease do
       expect(other.update(security_deposit_value: 1.5)).to be(false)
       expect(other.errors[:security_deposit_value]).to include(deposit_message)
     end
+
+    it "checks a rent change against the stored deposit type", :aggregate_failures do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :fixed, security_deposit_value: 2)
+      other = described_class.find(lease.id)
+      lease.update!(security_deposit_type: :months)
+
+      expect(other.update(rent_amount: 60_000_000)).to be(false)
+      expect(other.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    it "accepts a rent change when the deposit stays fixed" do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :fixed, security_deposit_value: 2)
+      other = described_class.find(lease.id)
+
+      expect(other.update(rent_amount: 60_000_000)).to be(true)
+    end
   end
 
   describe "a lease that is already stored above the security deposit limit" do
