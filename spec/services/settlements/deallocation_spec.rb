@@ -14,6 +14,18 @@ RSpec.describe Settlements::Deallocation do
   end
 
   describe ".deallocate" do
+    context "when the lease's outstanding balance is above one amount's limit" do
+      before do
+        2.times { finalized_invoice(amount: 60_000_000) }
+        create(:payment, lease: lease, amount: 1000, status: :confirmed)
+      end
+
+      it "keeps the balance after deallocating" do
+        described_class.deallocate(lease.payments.first)
+        expect(lease.reload.cached_balance).to eq(BigDecimal("120000000"))
+      end
+    end
+
     context "with a partially_allocated payment" do
       let!(:invoice) { finalized_invoice(amount: 1000) }
       let!(:payment) { create(:payment, lease: lease, amount: 1500, status: :confirmed) }
