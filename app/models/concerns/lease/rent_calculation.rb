@@ -89,6 +89,8 @@ class Lease
       security_deposit_months? ? rent_amount * security_deposit_value : security_deposit_value
     end
 
+    DEPOSIT_ATTRIBUTES = %w[rent_amount security_deposit_type security_deposit_value].freeze
+
     private
 
     # The rent may not be set above the largest value the money columns can
@@ -128,9 +130,22 @@ class Lease
 
     def checked_security_deposit_amounts
       amounts = []
-      amounts << security_deposit if new_record? || security_deposit_changing?
+      amounts << deposit_as_it_will_be_stored if new_record? || security_deposit_changing?
       amounts << SecurityDepositInvoicer.new(self).document_amount if new_record? || will_save_change_to_terminated_on?
       amounts.compact
+    end
+
+    # Rails writes only the changed columns, so a stale instance (another
+    # request saved the rent or the deposit in the meantime) would otherwise
+    # be checked against values that are not the ones the row will hold. The
+    # row is read under a lock, which lasts until the save's transaction ends,
+    # and the changes of this instance are laid over it.
+    def deposit_as_it_will_be_stored
+      return security_deposit if new_record?
+
+      stored = self.class.unscoped.lock.find(id)
+      stored.assign_attributes(changes_to_save.transform_values(&:last).slice(*DEPOSIT_ATTRIBUTES))
+      stored.security_deposit
     end
 
     def security_deposit_changing?
