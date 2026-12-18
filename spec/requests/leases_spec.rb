@@ -169,6 +169,23 @@ RSpec.describe "Leases" do
         expect(response).to have_http_status(:unprocessable_content)
         expect(response.parsed_body["errors"]["rent_amount"]).to include(limit_message)
       end
+
+      it "refuses a security deposit above the limit", :aggregate_failures do
+        params = { lease: valid_attributes.merge(security_deposit_type: "fixed", security_deposit_value: "100000000") }
+
+        expect { post leases_path, params: params }.not_to(change { [Lease.count, Invoice.count] })
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("gives a security deposit above 99,999,999.99")
+      end
+
+      it "answers 422 with the deposit error as JSON", :aggregate_failures do
+        params = { lease: valid_attributes.merge(security_deposit_type: "fixed", security_deposit_value: "100000000") }
+
+        expect { post leases_path(format: :json), params: params }.not_to change(Lease, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]["security_deposit_value"].first)
+          .to include("gives a security deposit above 99,999,999.99")
+      end
     end
   end
 

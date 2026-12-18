@@ -25,6 +25,7 @@ class Lease
       validates :enhancement_period_months, presence: true, numericality: { only_integer: true, greater_than: 0 }
       validates :security_deposit_value, presence: true,
                                          numericality: { greater_than_or_equal_to: 0 }
+      validate :security_deposit_within_limit
       validates :enhancement_amount, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true,
                                      unless: :inherit?
       validate :inheriting_lease_has_renewal_source, if: :inherit?
@@ -104,6 +105,37 @@ class Lease
       return if rent_amount <= MAX_RENT_AMOUNT
 
       errors.add(:rent_amount, :less_than_or_equal_to, count: "99,999,999.99")
+    end
+
+    # A security deposit becomes an invoice line, so it may not pass the largest
+    # amount a line can hold. Two amounts are checked: the lease's own deposit,
+    # when something that sets it changes (so an oversized deposit never reaches
+    # the database), and the amount SecurityDepositInvoicer will write on this
+    # save (a new lease, or a termination), so that the save is refused instead
+    # of failing inside the invoicer's callback. The invoicer is asked, so a
+    # termination that writes no document, such as the one a renewal performs,
+    # is not checked.
+    #
+    # A lease already stored above the bound keeps working: an edit that
+    # touches neither the deposit nor the termination date is not checked.
+    def security_deposit_within_limit
+      return if errors.include?(:rent_amount) || errors.include?(:security_deposit_value)
+      return if checked_security_deposit_amounts.all? { |amount| amount.abs <= LineItem::MAX_AMOUNT }
+
+      errors.add(:security_deposit_value,
+                 "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold")
+    end
+
+    def checked_security_deposit_amounts
+      amounts = []
+      amounts << security_deposit if new_record? || security_deposit_changing?
+      amounts << SecurityDepositInvoicer.new(self).document_amount if new_record? || will_save_change_to_terminated_on?
+      amounts.compact
+    end
+
+    def security_deposit_changing?
+      will_save_change_to_security_deposit_value? || will_save_change_to_security_deposit_type? ||
+        (security_deposit_months? && will_save_change_to_rent_amount?)
     end
 
     # A lease the acting user may not name counts as no lease, so the answer
