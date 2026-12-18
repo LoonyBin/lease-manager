@@ -1234,6 +1234,23 @@ RSpec.describe Lease do
       end
     end
 
+    context "when the unsettled invoices add up to more than one amount can hold" do
+      before do
+        2.times { finalize_invoice_of(60_000_000) }
+      end
+
+      def finalize_invoice_of(amount)
+        invoice = create(:invoice, lease: lease, status: :draft)
+        invoice.line_items.destroy_all
+        create(:line_item, invoice: invoice, amount: amount, tax_rate: nil)
+        invoice.update!(status: :finalized)
+      end
+
+      it "stores the total" do
+        expect(lease.reload.cached_balance).to eq(BigDecimal("120000000"))
+      end
+    end
+
     context "with a paid invoice alongside a finalized one" do
       before do
         create(:invoice, :with_balance, balance_amount: 500, lease: lease, status: :finalized)
