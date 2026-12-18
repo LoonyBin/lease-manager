@@ -73,7 +73,9 @@ class Lease < ApplicationRecord
 
   after_create :handle_security_deposit_creation
   after_create :create_default_invoice_templates
-  after_update :handle_security_deposit_termination, if: :saved_change_to_terminated_on?
+  # Only a first termination (no date to a date) is an event that gets a
+  # deposit document. Correcting or clearing the date must not write one again (#388).
+  after_update :handle_security_deposit_termination, if: -> { saved_change_to_terminated_on?(from: nil) }
 
   validates :start_date, presence: true
   validates :duration_months, presence: true, numericality: { only_integer: true, greater_than: 0 }
