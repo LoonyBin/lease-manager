@@ -135,7 +135,7 @@ RSpec.describe Lease do
       let(:limit_message) { "must be less than or equal to 99,999,999.99" }
 
       it "accepts the largest rent the money columns can hold", :aggregate_failures do
-        lease = build(:lease, rent_amount: "99999999.99")
+        lease = build(:lease, rent_amount: "99999999.99", security_deposit_type: :fixed)
 
         expect(lease).to be_valid
         expect(lease.errors[:rent_amount]).to be_empty
@@ -209,6 +209,78 @@ RSpec.describe Lease do
 
       expect(renewal).not_to be_valid
       expect(renewal.errors[:rent_amount]).to include(limit_message)
+    end
+  end
+
+  describe "security deposit limit" do
+    let(:deposit_message) do
+      "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold"
+    end
+
+    it "accepts a fixed deposit of 99,999,999.99" do
+      expect(build(:lease, security_deposit_type: :fixed, security_deposit_value: "99999999.99")).to be_valid
+    end
+
+    it "refuses a fixed deposit above the limit", :aggregate_failures do
+      lease = build(:lease, security_deposit_type: :fixed, security_deposit_value: "100000000")
+
+      expect(lease).not_to be_valid
+      expect(lease.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    it "refuses a deposit of months that works out above the limit" do
+      lease = build(:lease, rent_amount: 60_000_000, security_deposit_type: :months, security_deposit_value: 2)
+
+      expect(lease).not_to be_valid
+    end
+
+    it "reports a deposit that is not a number once", :aggregate_failures do
+      lease = build(:lease, security_deposit_value: "abc")
+      lease.valid?
+
+      expect(lease.errors[:security_deposit_value]).not_to include(deposit_message)
+    end
+
+    it "refuses a stored lease whose deposit is raised above the limit" do
+      lease = create(:lease, security_deposit_type: :fixed, security_deposit_value: 1000)
+
+      expect(lease.update(security_deposit_value: "100000000")).to be(false)
+    end
+  end
+
+  describe "a lease that is already stored above the security deposit limit" do
+    let(:deposit_message) do
+      "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold"
+    end
+    let(:lease) do
+      lease = create(:lease, security_deposit_type: :fixed, security_deposit_value: 1000)
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      lease.update_column(:security_deposit_value, BigDecimal("1e9"))
+      lease.reload
+    end
+
+    it "can be saved when another field changes" do
+      expect(lease.update(quantity: 2)).to be(true)
+    end
+
+    it "refuses a termination that would invoice the deposit", :aggregate_failures do
+      lease
+
+      expect { expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(false) }
+        .not_to change(Invoice, :count)
+      expect(lease.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    # The renewal invoices the difference between the two deposits, so the
+    # stored deposit has to be near the limit for that difference to fit.
+    it "is renewed with a deposit whose difference is within the limit", :aggregate_failures do
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      lease.update_column(:security_deposit_value, BigDecimal("100000000"))
+      renewal = described_class.build_renewal(lease.reload)
+      renewal.security_deposit_value = 1000
+
+      expect { renewal.save! }.to change(described_class, :count).by(1)
+      expect(lease.reload.terminated_on).to be_present
     end
   end
 
