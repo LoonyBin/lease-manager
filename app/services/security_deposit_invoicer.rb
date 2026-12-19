@@ -12,6 +12,14 @@ class SecurityDepositInvoicer
     create_document
   end
 
+  # The amount of the document #call would create, or nil when it would create
+  # none. Lease uses it to refuse a save whose document could not be stored.
+  def document_amount
+    return if event.nil?
+
+    amount&.abs
+  end
+
   private
 
   def create_document

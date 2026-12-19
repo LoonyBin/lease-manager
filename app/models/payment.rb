@@ -6,7 +6,9 @@ class Payment < ApplicationRecord
   has_many :bank_transactions, foreign_key: :matched_payment_id, inverse_of: :matched_payment, dependent: nil
   has_one_attached :attachment
 
-  validates :amount, presence: true, numericality: { greater_than: 0 }
+  # payments.amount is decimal(10,2): a larger amount cannot be saved at all.
+  validates :amount, presence: true,
+                     numericality: { greater_than: 0, less_than_or_equal_to: LineItem::MAX_AMOUNT }
   validates :date, presence: true
   validates :mode, presence: true
 

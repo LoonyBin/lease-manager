@@ -25,6 +25,7 @@ class Lease
       validates :enhancement_period_months, presence: true, numericality: { only_integer: true, greater_than: 0 }
       validates :security_deposit_value, presence: true,
                                          numericality: { greater_than_or_equal_to: 0 }
+      validate :security_deposit_within_limit
       validates :enhancement_amount, numericality: { greater_than_or_equal_to: 0 }, allow_nil: true,
                                      unless: :inherit?
       validate :inheriting_lease_has_renewal_source, if: :inherit?
@@ -88,6 +89,8 @@ class Lease
       security_deposit_months? ? rent_amount * security_deposit_value : security_deposit_value
     end
 
+    DEPOSIT_ATTRIBUTES = %w[rent_amount security_deposit_type security_deposit_value].freeze
+
     private
 
     # The rent may not be set above the largest value the money columns can
@@ -104,6 +107,56 @@ class Lease
       return if rent_amount <= MAX_RENT_AMOUNT
 
       errors.add(:rent_amount, :less_than_or_equal_to, count: "99,999,999.99")
+    end
+
+    # A security deposit becomes an invoice line, so it may not pass the largest
+    # amount a line can hold. Two amounts are checked: the lease's own deposit,
+    # when something that sets it changes (so an oversized deposit never reaches
+    # the database), and the amount SecurityDepositInvoicer will write on this
+    # save (a new lease, or a termination), so that the save is refused instead
+    # of failing inside the invoicer's callback. The invoicer is asked, so a
+    # termination that writes no document, such as the one a renewal performs,
+    # is not checked.
+    #
+    # A lease already stored above the bound keeps working: an edit that
+    # touches neither the deposit nor the termination date is not checked.
+    def security_deposit_within_limit
+      return if errors.include?(:rent_amount) || errors.include?(:security_deposit_value)
+      return if checked_security_deposit_amounts.all? { |amount| amount.abs <= LineItem::MAX_AMOUNT }
+
+      errors.add(:security_deposit_value,
+                 "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold")
+    end
+
+    def checked_security_deposit_amounts
+      amounts = []
+      amounts << deposit_as_it_will_be_stored
+      amounts << SecurityDepositInvoicer.new(self).document_amount if new_record? || will_save_change_to_terminated_on?
+      amounts.compact
+    end
+
+    # Rails writes only the changed columns, so a stale instance (another
+    # request saved the rent or the deposit in the meantime) would otherwise
+    # be judged on values that are not the ones the row will hold. When the
+    # rent or a deposit field changes, the row is read under a lock, which
+    # lasts until the save's transaction ends, and this instance's changes are
+    # laid over it. Whether the deposit changes is decided on that result, not
+    # on this instance's possibly stale type. A deposit that stays as stored
+    # (a rent edit on a fixed deposit, even an oversized legacy one) is not
+    # checked. Returns nil when there is nothing to check.
+    def deposit_as_it_will_be_stored
+      return security_deposit if new_record?
+      return unless changes_to_save.keys.intersect?(DEPOSIT_ATTRIBUTES)
+
+      current = self.class.unscoped.lock.find(id)
+      before = current.security_deposit
+      after = deposit_with_pending_changes(current)
+      after unless after == before
+    end
+
+    def deposit_with_pending_changes(current)
+      current.assign_attributes(changes_to_save.transform_values(&:last).slice(*DEPOSIT_ATTRIBUTES))
+      current.security_deposit
     end
 
     # A lease the acting user may not name counts as no lease, so the answer
