@@ -152,6 +152,75 @@ RSpec.describe SecurityDepositInvoicer do
       end
     end
 
+    # The deposit document belongs to the event, not to the date on it.
+    # Correcting or clearing the date is not a new event, so it must not
+    # write a new document.
+    def deposit_documents(lease)
+      lease.invoices.reload.map do |doc|
+        [doc.document_type, doc.total_amount, doc.line_items.first.name]
+      end
+    end
+
+    context "when a termination date is edited on a first lease" do
+      let!(:lease) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2025, 1, 1))
+      end
+
+      before { lease.update!(terminated_on: Date.new(2025, 6, 30)) }
+
+      it "writes no document when the date is corrected" do
+        expect { lease.update!(terminated_on: Date.new(2025, 7, 31)) }
+          .not_to(change { lease.invoices.count })
+      end
+
+      it "keeps one deposit invoice and one refund after a correction" do
+        lease.update!(terminated_on: Date.new(2025, 7, 31))
+
+        expect(deposit_documents(lease)).to contain_exactly(
+          ["invoice", 2000.0, "Security Deposit"],
+          ["credit_note", 2000.0, "Security Deposit Refund"]
+        )
+      end
+
+      it "writes no document when the date is cleared" do
+        expect { lease.update!(terminated_on: nil) }
+          .not_to(change { lease.invoices.count })
+      end
+    end
+
+    context "when a termination date is edited on a renewal lease" do
+      let!(:lease_a) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2024, 1, 1))
+      end
+
+      let!(:lease_b) do
+        create(:lease, property: lease_a.property, tenant: lease_a.tenant,
+                       rent_amount: 1200, security_deposit_value: 2,
+                       renewed_from: lease_a, start_date: Date.new(2025, 1, 1))
+      end
+
+      before { lease_b.update!(terminated_on: Date.new(2025, 6, 30)) }
+
+      it "writes no document when the date is corrected" do
+        expect { lease_b.update!(terminated_on: Date.new(2025, 7, 31)) }
+          .not_to(change { lease_b.invoices.count })
+      end
+
+      it "writes no document when the date is cleared" do
+        expect { lease_b.update!(terminated_on: nil) }
+          .not_to(change { lease_b.invoices.count })
+      end
+
+      it "keeps its top-up and its refund after the date is cleared" do
+        lease_b.update!(terminated_on: nil)
+
+        expect(deposit_documents(lease_b)).to contain_exactly(
+          ["invoice", 400.0, "Security Deposit Top-up"],
+          ["credit_note", 2400.0, "Security Deposit Refund"]
+        )
+      end
+    end
+
     context "when a renewal lease is terminated" do
       subject(:invoice) do
         renewal_lease.update!(terminated_on: Time.zone.today + 1.day)
