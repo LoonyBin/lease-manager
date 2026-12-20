@@ -212,6 +212,15 @@ RSpec.describe Lease do
     end
   end
 
+  def sql_statements(&)
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+    yield
+    statements
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+  end
+
   describe "security deposit limit" do
     let(:deposit_message) do
       "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold"
@@ -271,6 +280,17 @@ RSpec.describe Lease do
 
       expect(other.update(rent_amount: 60_000_000)).to be(true)
     end
+
+    # A renewal's save takes the renewal link lock and then the row of the lease
+    # it renews. This check also locks that row, so it must take the renewal
+    # link lock first, or the two saves can wait for each other.
+    it "takes the renewal link lock before it locks the row" do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :months, security_deposit_value: 1)
+      statements = sql_statements { described_class.find(lease.id).update!(rent_amount: 41_000_000) }
+
+      expect(statements.index { |sql| sql.include?("pg_advisory_xact_lock") })
+        .to be < statements.index { |sql| sql.include?("FOR UPDATE") }
+    end
   end
 
   describe "a lease that is already stored above the security deposit limit" do
@@ -286,6 +306,13 @@ RSpec.describe Lease do
 
     it "can be saved when another field changes" do
       expect(lease.update(quantity: 2)).to be(true)
+    end
+
+    it "can have a termination date it already has corrected" do
+      lease.update_column(:terminated_on, lease.start_date + 1.month) # rubocop:disable Rails/SkipsModelValidations
+      lease.reload
+
+      expect(lease.update(terminated_on: lease.start_date + 2.months)).to be(true)
     end
 
     it "refuses a termination that would invoice the deposit", :aggregate_failures do

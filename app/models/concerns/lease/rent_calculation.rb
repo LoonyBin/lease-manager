@@ -131,8 +131,13 @@ class Lease
     def checked_security_deposit_amounts
       amounts = []
       amounts << deposit_as_it_will_be_stored
-      amounts << SecurityDepositInvoicer.new(self).document_amount if new_record? || will_save_change_to_terminated_on?
+      amounts << SecurityDepositInvoicer.new(self).document_amount if invoicer_will_run?
       amounts.compact
+    end
+
+    # Mirrors the callbacks in Lease: a new lease, or a first termination.
+    def invoicer_will_run?
+      new_record? || will_save_change_to_terminated_on?(from: nil)
     end
 
     # Rails writes only the changed columns, so a stale instance (another
@@ -148,6 +153,13 @@ class Lease
       return security_deposit if new_record?
       return unless changes_to_save.keys.intersect?(DEPOSIT_ATTRIBUTES)
 
+      # The renewal link lock comes first, as it does in Lease::Renewable's
+      # validations and in a renewal's own save. Taking the row lock first
+      # would let this save and a renewal creation wait for each other.
+      with_renewal_link_lock { locked_deposit_change }
+    end
+
+    def locked_deposit_change
       current = self.class.unscoped.lock.find(id)
       before = current.security_deposit
       after = deposit_with_pending_changes(current)
