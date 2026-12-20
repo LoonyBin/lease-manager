@@ -34,11 +34,11 @@ class SecurityDepositInvoicer
   end
 
   def event
-    @event ||= if @lease.terminated_on? && @lease.renewal.nil?
-                 :termination
+    @event ||= if @lease.terminated_on?
+                 :termination if @lease.renewal.nil?
                elsif @lease.renewed_from.present?
                  :renewal
-               elsif !@lease.terminated_on?
+               else
                  :new
                end
   end

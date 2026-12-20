@@ -250,5 +250,64 @@ RSpec.describe SecurityDepositInvoicer do
         end
       end
     end
+
+    context "when a lease that is itself a renewal is renewed" do
+      let(:b_rent) { 1200 }
+      let!(:lease_a) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2,
+                       start_date: Date.new(2024, 1, 1))
+      end
+      let!(:lease_b) do
+        create(:lease, property: lease_a.property, tenant: lease_a.tenant,
+                       rent_amount: b_rent, security_deposit_value: 2,
+                       renewed_from: lease_a, start_date: Date.new(2025, 1, 1))
+      end
+      let(:create_c) do
+        create(:lease, property: lease_a.property, tenant: lease_a.tenant,
+                       rent_amount: 1500, security_deposit_value: 2,
+                       renewed_from: lease_b, start_date: Date.new(2026, 1, 1))
+      end
+
+      def documents_of(lease)
+        lease.invoices.reload.map do |doc|
+          [doc.document_type, doc.total_amount, doc.line_items.first.name]
+        end
+      end
+
+      it "adds no document to the renewed lease" do
+        expect { create_c }.not_to(change { lease_b.invoices.count })
+      end
+
+      it "leaves the renewed lease with its single top-up" do
+        create_c
+        expect(documents_of(lease_b)).to eq([["invoice", 400.0, "Security Deposit Top-up"]])
+      end
+
+      it "creates one top-up on the renewing lease" do
+        expect(documents_of(create_c)).to eq([["invoice", 600.0, "Security Deposit Top-up"]])
+      end
+    end
+
+    context "when a renewal with a lower deposit is renewed" do
+      let!(:lease_a) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2,
+                       start_date: Date.new(2024, 1, 1))
+      end
+      let!(:lease_b) do
+        create(:lease, property: lease_a.property, tenant: lease_a.tenant,
+                       rent_amount: 800, security_deposit_value: 2,
+                       renewed_from: lease_a, start_date: Date.new(2025, 1, 1))
+      end
+      let(:create_c) do
+        create(:lease, property: lease_a.property, tenant: lease_a.tenant,
+                       rent_amount: 1500, security_deposit_value: 2,
+                       renewed_from: lease_b, start_date: Date.new(2026, 1, 1))
+      end
+
+      it "adds no document to the renewed lease, which keeps its single refund" do
+        create_c
+        expect(lease_b.invoices.reload.map(&:document_type)).to eq(["credit_note"])
+      end
+    end
   end
 end
