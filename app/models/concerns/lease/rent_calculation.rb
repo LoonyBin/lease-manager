@@ -131,10 +131,15 @@ class Lease
     def checked_security_deposit_amounts
       amounts = []
       amounts << deposit_as_it_will_be_stored
-      amounts << SecurityDepositInvoicer.new(self).document_amount if invoicer_will_run?
+      amounts << SecurityDepositInvoicer.new(self).document_amount if invoicer_will_run? && renewal_source_selectable?
       amounts.compact
     end
 
+    # The invoicer's amount may depend on the lease being renewed. A source the
+    # user may not name counts as absent (the renewal rule refuses it), so its
+    # deposit never takes part: otherwise the error would reveal that the lease
+    # exists and what its deposit is.
+    #
     # Mirrors the callbacks in Lease: a new lease, or a first termination.
     def invoicer_will_run?
       new_record? || will_save_change_to_terminated_on?(from: nil)

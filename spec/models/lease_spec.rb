@@ -460,6 +460,16 @@ RSpec.describe Lease do
       expect(lease).to be_valid
     end
 
+    it "does not let an unselectable renewal source's deposit show in the errors", :aggregate_failures do
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      source_lease.update_column(:security_deposit_value, BigDecimal("100000000"))
+      lease = build(:lease, property: owned_property, renewed_from: source_lease.reload,
+                            security_deposit_type: :fixed, security_deposit_value: 0)
+      lease.selectable_renewal_sources = described_class.none
+
+      expect(lease.tap(&:valid?).errors[:security_deposit_value]).to be_empty
+    end
+
     it "leaves a lease alone when its renewal source did not change" do
       lease = create(:lease, property: owned_property, renewed_from: source_lease)
       lease.selectable_renewal_sources = described_class.none
