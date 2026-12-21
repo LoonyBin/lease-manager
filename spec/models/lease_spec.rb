@@ -634,7 +634,7 @@ RSpec.describe Lease do
     def wait_for_the_second_copies_read(backend, second_read)
       deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + wait_seconds
 
-      until second_read.empty? || the_backend_waits_for_a_lock?(backend)
+      while second_read.empty? && !the_backend_waits_for_a_lock?(backend)
         if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
           raise "the second copy's read of the stored date neither returned nor waited for a lock " \
                 "within #{wait_seconds} seconds"
