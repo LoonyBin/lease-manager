@@ -512,6 +512,114 @@ RSpec.describe Lease do
     end
   end
 
+  # Two requests can terminate the same lease at the same moment: a double
+  # submit, a retry, or two staff editing one lease. Both of them load the
+  # lease before either of them terminates it, so both of them hold "no
+  # termination date" in memory. Only the request that finds the stored date
+  # still empty may write the deposit document; the other one waits for the
+  # row lock and then reads the date the first request committed (#396).
+  #
+  # The leases have to be committed for a second connection to see them, so
+  # this example runs without the surrounding test transaction.
+  describe "first termination with concurrent updates" do
+    self.use_transactional_tests = false
+
+    # Everything this example commits carries this name, so the cleanup finds
+    # it by name instead of by the records the example may fail to create.
+    def marker
+      "Concurrent termination test"
+    end
+
+    let!(:owner) { create(:owner, name: marker) }
+    let!(:property) { create(:property, owner: owner, name: marker) }
+    let!(:lease) do
+      create(:lease, property: property, tenant: create(:tenant, name: marker),
+                     rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2025, 1, 1))
+    end
+
+    after do
+      Property.where(name: marker).destroy_all
+      Tenant.where(name: marker).destroy_all
+      Owner.where(name: marker).destroy_all
+    end
+
+    # Wraps the `let!` setup and the `after` cleanup, so the highest id is read
+    # before anything is written and the versions go after the records do.
+    around do |example|
+      last_version_before = PaperTrail::Version.maximum(:id).to_i
+      example.run
+    ensure
+      PaperTrail::Version.where(id: (last_version_before + 1)..).delete_all
+    end
+
+    # The two copies, each loaded before either of them terminates the lease,
+    # so both of them hold "no termination date" in memory.
+    def two_copies
+      [Lease.find(lease.id), Lease.find(lease.id)]
+    end
+
+    # The deposit documents on the lease, and the refunds among them.
+    def deposit_documents
+      Invoice.where(lease_id: lease.id).to_a
+    end
+
+    def refund_documents
+      deposit_documents.select do |doc|
+        doc.document_type == "credit_note" && doc.line_items.first&.name == "Security Deposit Refund"
+      end
+    end
+
+    # Widens the window between the read of the stored date and the write, so
+    # that both requests read the date before either of them writes it.
+    def widen_the_read_window(copies)
+      copies.each do |copy|
+        allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
+          result = method.call(*args)
+          sleep 0.5
+          result
+        end
+      end
+    end
+
+    # The two copies, ready to terminate the lease at the same time.
+    def copies_to_terminate
+      copies = two_copies
+      widen_the_read_window(copies)
+      copies
+    end
+
+    # Runs the updates at the same time, each on its own connection.
+    def update_concurrently(pairs)
+      ready = Queue.new
+      start = Queue.new
+      threads = pairs.map { |copy, date| update_thread(copy, date, ready, start) }
+
+      pairs.size.times { ready.pop }
+      pairs.size.times { start << true }
+      threads.map(&:value)
+    end
+
+    def update_thread(copy, date, ready, start)
+      Thread.new do
+        ActiveRecord::Base.connection_pool.with_connection do
+          ready << true
+          start.pop
+          copy.update(terminated_on: date)
+        end
+      end
+    end
+
+    it "writes one deposit document for two concurrent first terminations", :aggregate_failures do
+      copies = copies_to_terminate
+
+      results = update_concurrently([[copies[0], Date.new(2025, 6, 30)], [copies[1], Date.new(2025, 7, 31)]])
+
+      expect(results.count(true)).to eq(2)
+      expect(deposit_documents.count).to eq(2)
+      expect(refund_documents.count).to eq(1)
+    end
+  end
+
   describe "#property_schedule default" do
     let(:property) { create(:property, name: "Sunset Villa", address: "123 Main St") }
 
