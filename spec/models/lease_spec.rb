@@ -569,22 +569,61 @@ RSpec.describe Lease do
       end
     end
 
-    # Widens the window between the read of the stored date and the write, so
-    # that both requests read the date before either of them writes it.
-    def widen_the_read_window(copies)
-      copies.each do |copy|
-        allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
-          result = method.call(*args)
-          sleep 0.5
-          result
-        end
+    # How long the first copy waits for the second copy's read. With the
+    # lease's row lock in place the second copy's read blocks until the first
+    # copy has committed, so the wait runs out.
+    def read_wait_seconds
+      1
+    end
+
+    # The first copy reads the stored date under the lease's row lock and
+    # waits for the second copy to read it as well. The second copy's read
+    # blocks until the first copy has committed, so the wait runs out and the
+    # first copy writes.
+    def wrap_first_copy(copy, first_read, second_attempt, second_read)
+      allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
+        result = method.call(*args)
+        first_read << true
+        second_attempt.pop
+        second_read.pop(timeout: read_wait_seconds)
+        result
       end
+    end
+
+    # The second copy waits for the first copy to read the stored date and
+    # then reads it while the first copy is still inside its transaction.
+    def wrap_second_copy(copy, first_read, second_attempt, second_read)
+      allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
+        first_read.pop
+        second_attempt << true
+        result = method.call(*args)
+        second_read << true
+        result
+      end
+    end
+
+    # Makes the two copies read the stored date one after the other, the
+    # second one while the first copy is still inside its transaction.
+    #
+    # With the lease's row lock in place the second copy's read waits for the
+    # first copy's commit, reads the date the first copy wrote, and writes no
+    # document. Without the row lock the second copy's read finishes at once,
+    # while the first copy has written nothing yet: it reads an empty date and
+    # writes a second document, and the example fails. The order of the two
+    # reads comes from the handshakes, not from how fast the machine is.
+    def read_the_stored_date_in_both_copies(copies)
+      first_read = Queue.new
+      second_attempt = Queue.new
+      second_read = Queue.new
+
+      wrap_first_copy(copies[0], first_read, second_attempt, second_read)
+      wrap_second_copy(copies[1], first_read, second_attempt, second_read)
     end
 
     # The two copies, ready to terminate the lease at the same time.
     def copies_to_terminate
       copies = two_copies
-      widen_the_read_window(copies)
+      read_the_stored_date_in_both_copies(copies)
       copies
     end
 
