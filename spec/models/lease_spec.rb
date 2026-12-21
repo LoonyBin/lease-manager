@@ -569,36 +569,105 @@ RSpec.describe Lease do
       end
     end
 
-    # How long the first copy waits for the second copy's read. With the
-    # lease's row lock in place the second copy's read blocks until the first
-    # copy has committed, so the wait runs out.
-    def read_wait_seconds
-      1
+    # How long the copies wait for each other, and how long the example waits
+    # for them to finish. Every wait is bounded, so a copy that stops early
+    # fails the example instead of hanging it.
+    def wait_seconds
+      10
+    end
+
+    # How long the first copy waits between two looks at the second copy.
+    def poll_seconds
+      0.05
+    end
+
+    # Waits for a value on a queue, and fails the example when the value does
+    # not come in time.
+    def wait_for(queue, what)
+      queue.pop(timeout: wait_seconds) ||
+        raise("the example waited #{wait_seconds} seconds for #{what}")
     end
 
     # The first copy reads the stored date under the lease's row lock and
-    # waits for the second copy to read it as well. The second copy's read
-    # blocks until the first copy has committed, so the wait runs out and the
-    # first copy writes.
+    # waits for the second copy's read of it. The wait ends when the database
+    # shows that the second copy's read is blocked on the lease's row lock,
+    # which is what the row lock is there for.
     def wrap_first_copy(copy, first_read, second_attempt, second_read)
       allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
         result = method.call(*args)
         first_read << true
-        second_attempt.pop
-        second_read.pop(timeout: read_wait_seconds)
+        backend = wait_for(second_attempt, "the second copy to read the stored date")
+        wait_for_the_second_copies_read(backend, second_read)
         result
       end
     end
 
     # The second copy waits for the first copy to read the stored date and
-    # then reads it while the first copy is still inside its transaction.
+    # then reads it while the first copy is still inside its transaction. It
+    # sends the id of its own database connection along, so that the first
+    # copy can look at what the database is doing with that connection.
     def wrap_second_copy(copy, first_read, second_attempt, second_read)
       allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
-        first_read.pop
-        second_attempt << true
+        wait_for(first_read, "the first copy to read the stored date")
+        second_attempt << backend_id
         result = method.call(*args)
         second_read << true
         result
+      end
+    end
+
+    # The id of the database connection the copy reads the stored date on.
+    def backend_id
+      ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()").to_i
+    end
+
+    # Waits until the second copy's read of the stored date has returned, or
+    # until the database shows that the read is waiting for a lock.
+    #
+    # With the lease's row lock in place the second copy's read waits for the
+    # first copy's commit, so the wait for a lock ends the waiting here and
+    # the first copy writes. Without the row lock the read returns at once,
+    # while the first copy has written nothing yet, so the second copy reads
+    # an empty date and writes a second document, and the example fails. The
+    # order of the two reads comes from the handshakes and from what the
+    # database shows, not from how fast the machine is.
+    def wait_for_the_second_copies_read(backend, second_read)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + wait_seconds
+
+      until second_read.empty? || the_backend_waits_for_a_lock?(backend)
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          raise "the second copy's read of the stored date neither returned nor waited for a lock " \
+                "within #{wait_seconds} seconds"
+        end
+
+        sleep poll_seconds
+      end
+    end
+
+    # Whether the database is waiting for a lock on the second copy's
+    # connection. A read that waits for the lease's row lock shows up here.
+    #
+    # The look runs on a connection of its own, so that it sees the statistics
+    # as they are now and not the ones the first copy's transaction cached.
+    def the_backend_waits_for_a_lock?(backend)
+      with_another_connection do |connection|
+        connection.select_value(<<~SQL.squish).to_i.positive?
+          SELECT count(*)
+          FROM pg_stat_activity
+          WHERE pid = #{backend} AND wait_event_type = 'Lock'
+        SQL
+      end
+    end
+
+    # Runs a block on a connection of its own, so that it does not use the
+    # transaction that the first copy is in.
+    def with_another_connection
+      pool = ActiveRecord::Base.connection_pool
+      connection = pool.checkout
+      begin
+        yield connection
+      ensure
+        pool.checkin(connection)
       end
     end
 
@@ -610,7 +679,8 @@ RSpec.describe Lease do
     # document. Without the row lock the second copy's read finishes at once,
     # while the first copy has written nothing yet: it reads an empty date and
     # writes a second document, and the example fails. The order of the two
-    # reads comes from the handshakes, not from how fast the machine is.
+    # reads comes from the handshakes and from what the database shows, not
+    # from how fast the machine is.
     def read_the_stored_date_in_both_copies(copies)
       first_read = Queue.new
       second_attempt = Queue.new
@@ -627,25 +697,65 @@ RSpec.describe Lease do
       copies
     end
 
-    # Runs the updates at the same time, each on its own connection.
+    # Runs the updates at the same time, each on its own connection. Every
+    # wait is bounded, so a copy that stops early fails the example instead
+    # of hanging it.
     def update_concurrently(pairs)
       ready = Queue.new
       start = Queue.new
       threads = pairs.map { |copy, date| update_thread(copy, date, ready, start) }
 
-      pairs.size.times { ready.pop }
+      pairs.size.times { wait_for(ready, "the copies to start") }
       pairs.size.times { start << true }
-      threads.map(&:value)
+      threads.map { |thread| result_of(thread) }
+    ensure
+      stop(threads)
     end
 
     def update_thread(copy, date, ready, start)
       Thread.new do
+        # A copy that fails is reported by the example, which reads the
+        # copy's result. Ruby would print the same failure a second time.
+        Thread.current.report_on_exception = false
+
         ActiveRecord::Base.connection_pool.with_connection do
           ready << true
           start.pop
           copy.update(terminated_on: date)
+        ensure
+          # A copy that stops halfway holds the lease's row lock, and the
+          # cleanup would wait for it. The transaction is rolled back before
+          # the connection goes back to the pool.
+          rollback_the_open_transaction
         end
       end
+    end
+
+    # The result of a copy, or a failure when the copy did not finish.
+    def result_of(thread)
+      raise "a copy did not finish within #{wait_seconds} seconds" unless thread.join(wait_seconds)
+
+      thread.value
+    end
+
+    # Stops the copies that are still running, so that they do not keep the
+    # lease's row lock while the cleanup runs.
+    def stop(threads)
+      threads&.each do |thread|
+        thread.kill if thread.alive?
+
+        begin
+          thread.join(1)
+        rescue StandardError
+          nil
+        end
+      end
+    end
+
+    # Rolls back the transaction the copy is in, when it is still open.
+    def rollback_the_open_transaction
+      connection = ActiveRecord::Base.connection
+      connection.rollback_transaction if connection.transaction_open?
     end
 
     it "writes one deposit document for two concurrent first terminations", :aggregate_failures do
