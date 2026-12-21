@@ -5,6 +5,7 @@ class Lease < ApplicationRecord
   include Lease::Renewable
   include Lease::CapacityCheck
   include Lease::Reminding
+  include Lease::DepositTermination
   # Lease::AllowedProperties comes after every other validation so that its
   # "property" error is added in the same place as the "must exist" error of
   # an unknown property id (which comes from belongs_to, below). Otherwise the
@@ -73,9 +74,6 @@ class Lease < ApplicationRecord
 
   after_create :handle_security_deposit_creation
   after_create :create_default_invoice_templates
-  # Only a first termination (no date to a date) is an event that gets a
-  # deposit document. Correcting or clearing the date must not write one again (#388).
-  after_update :handle_security_deposit_termination, if: -> { saved_change_to_terminated_on?(from: nil) }
 
   validates :start_date, presence: true
   validates :duration_months, presence: true, numericality: { only_integer: true, greater_than: 0 }
@@ -149,9 +147,5 @@ class Lease < ApplicationRecord
     # A lease without templates is still usable (the invoice audit page
     # surfaces it); never fail lease creation over its default template.
     Rails.logger.error("Default invoice template creation failed for lease #{id}: #{e.message}")
-  end
-
-  def handle_security_deposit_termination
-    SecurityDepositInvoicer.new(self).call
   end
 end
