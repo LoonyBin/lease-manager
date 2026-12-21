@@ -512,6 +512,263 @@ RSpec.describe Lease do
     end
   end
 
+  # Two requests can terminate the same lease at the same moment: a double
+  # submit, a retry, or two staff editing one lease. Both of them load the
+  # lease before either of them terminates it, so both of them hold "no
+  # termination date" in memory. Only the request that finds the stored date
+  # still empty may write the deposit document; the other one waits for the
+  # row lock and then reads the date the first request committed (#396).
+  #
+  # The leases have to be committed for a second connection to see them, so
+  # this example runs without the surrounding test transaction.
+  describe "first termination with concurrent updates" do
+    self.use_transactional_tests = false
+
+    # Everything this example commits carries this name, so the cleanup finds
+    # it by name instead of by the records the example may fail to create.
+    def marker
+      "Concurrent termination test"
+    end
+
+    let!(:owner) { create(:owner, name: marker) }
+    let!(:property) { create(:property, owner: owner, name: marker) }
+    let!(:lease) do
+      create(:lease, property: property, tenant: create(:tenant, name: marker),
+                     rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2025, 1, 1))
+    end
+
+    after do
+      Property.where(name: marker).destroy_all
+      Tenant.where(name: marker).destroy_all
+      Owner.where(name: marker).destroy_all
+    end
+
+    # Wraps the `let!` setup and the `after` cleanup, so the highest id is read
+    # before anything is written and the versions go after the records do.
+    around do |example|
+      last_version_before = PaperTrail::Version.maximum(:id).to_i
+      example.run
+    ensure
+      PaperTrail::Version.where(id: (last_version_before + 1)..).delete_all
+    end
+
+    # The two copies, each loaded before either of them terminates the lease,
+    # so both of them hold "no termination date" in memory.
+    def two_copies
+      [Lease.find(lease.id), Lease.find(lease.id)]
+    end
+
+    # The deposit documents on the lease, and the refunds among them.
+    def deposit_documents
+      Invoice.where(lease_id: lease.id).to_a
+    end
+
+    def refund_documents
+      deposit_documents.select do |doc|
+        doc.document_type == "credit_note" && doc.line_items.first&.name == "Security Deposit Refund"
+      end
+    end
+
+    # How long the copies wait for each other, and how long the example waits
+    # for them to finish. Every wait is bounded, so a copy that stops early
+    # fails the example instead of hanging it.
+    def wait_seconds
+      10
+    end
+
+    # How long the first copy waits between two looks at the second copy.
+    def poll_seconds
+      0.05
+    end
+
+    # Waits for a value on a queue, and fails the example when the value does
+    # not come in time.
+    def wait_for(queue, what)
+      queue.pop(timeout: wait_seconds) ||
+        raise("the example waited #{wait_seconds} seconds for #{what}")
+    end
+
+    # The first copy reads the stored date under the lease's row lock and
+    # waits for the second copy's read of it. The wait ends when the database
+    # shows that the second copy's read is blocked on the lease's row lock,
+    # which is what the row lock is there for.
+    def wrap_first_copy(copy, first_read, second_attempt, second_read)
+      allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
+        result = method.call(*args)
+        first_read << true
+        backend = wait_for(second_attempt, "the second copy to read the stored date")
+        wait_for_the_second_copies_read(backend, second_read)
+        result
+      end
+    end
+
+    # The second copy waits for the first copy to read the stored date and
+    # then reads it while the first copy is still inside its transaction. It
+    # sends the id of its own database connection along, so that the first
+    # copy can look at what the database is doing with that connection.
+    def wrap_second_copy(copy, first_read, second_attempt, second_read)
+      allow(copy).to receive(:note_first_termination).and_wrap_original do |method, *args|
+        wait_for(first_read, "the first copy to read the stored date")
+        second_attempt << backend_id
+        result = method.call(*args)
+        second_read << true
+        result
+      end
+    end
+
+    # The id of the database connection the copy reads the stored date on.
+    def backend_id
+      ActiveRecord::Base.connection.select_value("SELECT pg_backend_pid()").to_i
+    end
+
+    # Waits until the second copy's read of the stored date has returned, or
+    # until the database shows that the read is waiting for a lock.
+    #
+    # With the lease's row lock in place the second copy's read waits for the
+    # first copy's commit, so the wait for a lock ends the waiting here and
+    # the first copy writes. Without the row lock the read returns at once,
+    # while the first copy has written nothing yet, so the second copy reads
+    # an empty date and writes a second document, and the example fails. The
+    # order of the two reads comes from the handshakes and from what the
+    # database shows, not from how fast the machine is.
+    def wait_for_the_second_copies_read(backend, second_read)
+      deadline = Process.clock_gettime(Process::CLOCK_MONOTONIC) + wait_seconds
+
+      while second_read.empty? && !the_backend_waits_for_a_lock?(backend)
+        if Process.clock_gettime(Process::CLOCK_MONOTONIC) > deadline
+          raise "the second copy's read of the stored date neither returned nor waited for a lock " \
+                "within #{wait_seconds} seconds"
+        end
+
+        sleep poll_seconds
+      end
+    end
+
+    # Whether the database is waiting for a lock on the second copy's
+    # connection. A read that waits for the lease's row lock shows up here.
+    #
+    # The look runs on a connection of its own, so that it sees the statistics
+    # as they are now and not the ones the first copy's transaction cached.
+    def the_backend_waits_for_a_lock?(backend)
+      with_another_connection do |connection|
+        connection.select_value(<<~SQL.squish).to_i.positive?
+          SELECT count(*)
+          FROM pg_stat_activity
+          WHERE pid = #{backend} AND wait_event_type = 'Lock'
+        SQL
+      end
+    end
+
+    # Runs a block on a connection of its own, so that it does not use the
+    # transaction that the first copy is in.
+    def with_another_connection
+      pool = ActiveRecord::Base.connection_pool
+      connection = pool.checkout
+      begin
+        yield connection
+      ensure
+        pool.checkin(connection)
+      end
+    end
+
+    # Makes the two copies read the stored date one after the other, the
+    # second one while the first copy is still inside its transaction.
+    #
+    # With the lease's row lock in place the second copy's read waits for the
+    # first copy's commit, reads the date the first copy wrote, and writes no
+    # document. Without the row lock the second copy's read finishes at once,
+    # while the first copy has written nothing yet: it reads an empty date and
+    # writes a second document, and the example fails. The order of the two
+    # reads comes from the handshakes and from what the database shows, not
+    # from how fast the machine is.
+    def read_the_stored_date_in_both_copies(copies)
+      first_read = Queue.new
+      second_attempt = Queue.new
+      second_read = Queue.new
+
+      wrap_first_copy(copies[0], first_read, second_attempt, second_read)
+      wrap_second_copy(copies[1], first_read, second_attempt, second_read)
+    end
+
+    # The two copies, ready to terminate the lease at the same time.
+    def copies_to_terminate
+      copies = two_copies
+      read_the_stored_date_in_both_copies(copies)
+      copies
+    end
+
+    # Runs the updates at the same time, each on its own connection. Every
+    # wait is bounded, so a copy that stops early fails the example instead
+    # of hanging it.
+    def update_concurrently(pairs)
+      ready = Queue.new
+      start = Queue.new
+      threads = pairs.map { |copy, date| update_thread(copy, date, ready, start) }
+
+      pairs.size.times { wait_for(ready, "the copies to start") }
+      pairs.size.times { start << true }
+      threads.map { |thread| result_of(thread) }
+    ensure
+      stop(threads)
+    end
+
+    def update_thread(copy, date, ready, start)
+      Thread.new do
+        # A copy that fails is reported by the example, which reads the
+        # copy's result. Ruby would print the same failure a second time.
+        Thread.current.report_on_exception = false
+
+        ActiveRecord::Base.connection_pool.with_connection do
+          ready << true
+          start.pop
+          copy.update(terminated_on: date)
+        ensure
+          # A copy that stops halfway holds the lease's row lock, and the
+          # cleanup would wait for it. The transaction is rolled back before
+          # the connection goes back to the pool.
+          rollback_the_open_transaction
+        end
+      end
+    end
+
+    # The result of a copy, or a failure when the copy did not finish.
+    def result_of(thread)
+      raise "a copy did not finish within #{wait_seconds} seconds" unless thread.join(wait_seconds)
+
+      thread.value
+    end
+
+    # Stops the copies that are still running, so that they do not keep the
+    # lease's row lock while the cleanup runs.
+    def stop(threads)
+      threads&.each do |thread|
+        thread.kill if thread.alive?
+
+        begin
+          thread.join(1)
+        rescue StandardError
+          nil
+        end
+      end
+    end
+
+    # Rolls back the transaction the copy is in, when it is still open.
+    def rollback_the_open_transaction
+      connection = ActiveRecord::Base.connection
+      connection.rollback_transaction if connection.transaction_open?
+    end
+
+    it "writes one deposit document for two concurrent first terminations", :aggregate_failures do
+      copies = copies_to_terminate
+
+      results = update_concurrently([[copies[0], Date.new(2025, 6, 30)], [copies[1], Date.new(2025, 7, 31)]])
+
+      expect(results.count(true)).to eq(2)
+      expect(deposit_documents.count).to eq(2)
+      expect(refund_documents.count).to eq(1)
+    end
+  end
+
   describe "#property_schedule default" do
     let(:property) { create(:property, name: "Sunset Villa", address: "123 Main St") }
 

@@ -188,6 +188,37 @@ RSpec.describe SecurityDepositInvoicer do
       end
     end
 
+    # Two requests can load the lease before either of them terminates it.
+    # Each copy then holds "no date" in memory, so each copy believes it made
+    # the first termination. The decision to write the deposit document has
+    # to come from the stored date, not from the copy's own memory (#396).
+    context "when two copies of a lease loaded before its termination both terminate it" do
+      let!(:lease) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2025, 1, 1))
+      end
+
+      before do
+        # Both copies are loaded before either of them terminates the lease,
+        # so both of them hold "no date" in memory.
+        first = Lease.find(lease.id)
+        second = Lease.find(lease.id)
+
+        first.update!(terminated_on: Date.new(2025, 6, 30))
+        second.update!(terminated_on: Date.new(2025, 7, 31))
+      end
+
+      it "keeps one deposit invoice and one refund" do
+        expect(deposit_documents(lease)).to contain_exactly(
+          ["invoice", 2000.0, "Security Deposit"],
+          ["credit_note", 2000.0, "Security Deposit Refund"]
+        )
+      end
+
+      it "keeps the date of the last termination" do
+        expect(lease.reload.terminated_on).to eq(Date.new(2025, 7, 31))
+      end
+    end
+
     context "when a termination date is edited on a renewal lease" do
       let!(:lease_a) do
         create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: Date.new(2024, 1, 1))
