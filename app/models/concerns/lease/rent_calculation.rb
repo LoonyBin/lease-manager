@@ -129,18 +129,23 @@ class Lease
     end
 
     def checked_security_deposit_amounts
-      amounts = []
-      amounts << deposit_as_it_will_be_stored
-      amounts << invoice_document_amount if invoicer_will_run? && renewal_source_selectable?
-      amounts.compact
+      [deposit_as_it_will_be_stored,
+       (invoice_document_amount if invoicer_will_run? && renewal_source_selectable?)].compact
     end
 
     # The invoicer reads the lease this one renews, or the renewal this one
-    # has. A renewal's save changes both under the renewal link lock, so the
-    # lock is taken first: the amounts read here then stay what the save
-    # writes, and the lock order stays the one Lease::Renewable uses.
+    # has, from the database. A new lease reads the deposit of the lease it
+    # renews, which another save may change, so the renewal link lock is taken
+    # first: the amount read here then stays what the save writes, and the
+    # lock order stays the one Lease::Renewable uses. A first termination takes
+    # no lock here: a renewal cannot be undone, and the invoicer decides again
+    # under the row lock in the callback, so a read that is a moment old can
+    # only refuse a termination that would write nothing. Locking would also
+    # make two terminations queue before the row lock that settles which one
+    # is the first.
     def invoice_document_amount
-      with_renewal_link_lock { SecurityDepositInvoicer.new(self).document_amount }
+      amount = -> { SecurityDepositInvoicer.new(self).document_amount }
+      new_record? ? with_renewal_link_lock(&amount) : amount.call
     end
 
     # The invoicer's amount may depend on the lease being renewed. A source the
@@ -175,13 +180,9 @@ class Lease
     def locked_deposit_change
       current = self.class.unscoped.lock.find(id)
       before = current.security_deposit
-      after = deposit_with_pending_changes(current)
-      after unless after == before
-    end
-
-    def deposit_with_pending_changes(current)
       current.assign_attributes(changes_to_save.transform_values(&:last).slice(*DEPOSIT_ATTRIBUTES))
-      current.security_deposit
+      after = current.security_deposit
+      after unless after == before
     end
 
     # A lease the acting user may not name counts as no lease, so the answer
