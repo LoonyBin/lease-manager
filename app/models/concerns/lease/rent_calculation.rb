@@ -131,8 +131,16 @@ class Lease
     def checked_security_deposit_amounts
       amounts = []
       amounts << deposit_as_it_will_be_stored
-      amounts << SecurityDepositInvoicer.new(self).document_amount if invoicer_will_run? && renewal_source_selectable?
+      amounts << invoice_document_amount if invoicer_will_run? && renewal_source_selectable?
       amounts.compact
+    end
+
+    # The invoicer reads the lease this one renews, or the renewal this one
+    # has. A renewal's save changes both under the renewal link lock, so the
+    # lock is taken first: the amounts read here then stay what the save
+    # writes, and the lock order stays the one Lease::Renewable uses.
+    def invoice_document_amount
+      with_renewal_link_lock { SecurityDepositInvoicer.new(self).document_amount }
     end
 
     # The invoicer's amount may depend on the lease being renewed. A source the

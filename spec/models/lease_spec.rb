@@ -336,6 +336,36 @@ RSpec.describe Lease do
     end
   end
 
+  # The deposit check and the invoicer read the lease a renewal replaces, or
+  # the renewal a lease has, while another request may be changing them. They
+  # have to see the stored rows, not what an earlier read left in memory.
+  describe "security deposit documents when another request changed the renewal link" do
+    let(:old_lease) do
+      create(:lease, rent_amount: 1000, security_deposit_type: :fixed, security_deposit_value: 1000)
+    end
+
+    it "credits a renewal against the deposit the lease it renews holds now", :aggregate_failures do
+      renewal = described_class.build_renewal(old_lease)
+      renewal.assign_attributes(security_deposit_value: 1000, enhancement_type: :percentage, enhancement_amount: 5)
+      described_class.find(old_lease.id).update!(security_deposit_value: 2000)
+
+      renewal.save!
+      document = renewal.invoices.find_by(document_type: :credit_note)
+
+      expect(document).to be_present
+      expect(document.line_items.sum(:amount)).to eq(1000)
+    end
+
+    it "writes no refund for a lease that was renewed while its termination was being saved" do
+      stale = described_class.find(old_lease.id)
+      stale.renewal # the association is now cached as empty
+      described_class.build_renewal(described_class.find(old_lease.id)).save!
+
+      expect { stale.update!(terminated_on: stale.start_date + 1.month) }
+        .not_to(change { old_lease.invoices.credit_note.count })
+    end
+  end
+
   describe "allowed property choices" do
     let(:property) { create(:property) }
     let(:other_property) { create(:property) }
