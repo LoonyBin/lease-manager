@@ -344,16 +344,13 @@ RSpec.describe Lease do
       create(:lease, rent_amount: 1000, security_deposit_type: :fixed, security_deposit_value: 1000)
     end
 
-    it "credits a renewal against the deposit the lease it renews holds now", :aggregate_failures do
+    it "credits a renewal against the deposit the lease it renews holds now" do
       renewal = described_class.build_renewal(old_lease)
       renewal.assign_attributes(security_deposit_value: 1000, enhancement_type: :percentage, enhancement_amount: 5)
       described_class.find(old_lease.id).update!(security_deposit_value: 2000)
-
       renewal.save!
-      document = renewal.invoices.find_by(document_type: :credit_note)
 
-      expect(document).to be_present
-      expect(document.line_items.sum(:amount)).to eq(1000)
+      expect(renewal.invoices.credit_note.joins(:line_items).sum("line_items.amount")).to eq(1000)
     end
 
     it "writes no refund for a lease that was renewed while its termination was being saved" do
