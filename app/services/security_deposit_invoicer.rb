@@ -89,6 +89,10 @@ class SecurityDepositInvoicer
   # lease it renews, after this lease was loaded, so both are read from the
   # database rather than from an association cached earlier.
   def renewed?
+    # An unsaved lease has no id, and a query for one would match every lease
+    # that renews nothing.
+    return false if @lease.new_record?
+
     Lease.unscoped.exists?(renewed_from_id: @lease.id)
   end
 

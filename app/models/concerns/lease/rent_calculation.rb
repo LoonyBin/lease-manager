@@ -122,37 +122,37 @@ class Lease
     # touches neither the deposit nor the termination date is not checked.
     def security_deposit_within_limit
       return if errors.include?(:rent_amount) || errors.include?(:security_deposit_value)
-      return if checked_security_deposit_amounts.all? { |amount| amount.abs <= LineItem::MAX_AMOUNT }
 
+      amounts = [deposit_as_it_will_be_stored, (invoice_document_amount if invoicer_will_run?)]
+      add_oversized_deposit_error if amounts.compact.any? { |amount| amount.abs > LineItem::MAX_AMOUNT }
+    end
+
+    def add_oversized_deposit_error
       errors.add(:security_deposit_value,
                  "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold")
     end
 
-    def checked_security_deposit_amounts
-      [deposit_as_it_will_be_stored,
-       (invoice_document_amount if invoicer_will_run? && renewal_source_selectable?)].compact
-    end
-
     # The invoicer reads the lease this one renews, or the renewal this one
-    # has, from the database. A new lease reads the deposit of the lease it
-    # renews, which another save may change, so the renewal link lock is taken
-    # first: the amount read here then stays what the save writes, and the
-    # lock order stays the one Lease::Renewable uses. A first termination takes
+    # has, from the database. A new renewal reads the lease it renews, which
+    # another save may change or move to another owner, so the renewal link
+    # lock is taken before that lease is first loaded: what is read here and in
+    # Lease::Renewable's checks then stays what the save writes, and the lock
+    # order stays the one Lease::Renewable uses. A first termination takes
     # no lock here: a renewal cannot be undone, and the invoicer decides again
     # under the row lock in the callback, so a read that is a moment old can
     # only refuse a termination that would write nothing. Locking would also
     # make two terminations queue before the row lock that settles which one
     # is the first.
-    def invoice_document_amount
-      amount = -> { SecurityDepositInvoicer.new(self).document_amount }
-      new_record? ? with_renewal_link_lock(&amount) : amount.call
-    end
-
+    #
     # The invoicer's amount may depend on the lease being renewed. A source the
     # user may not name counts as absent (the renewal rule refuses it), so its
     # deposit never takes part: otherwise the error would reveal that the lease
     # exists and what its deposit is.
-    #
+    def invoice_document_amount
+      amount = -> { SecurityDepositInvoicer.new(self).document_amount if renewal_source_selectable? }
+      new_record? && renewed_from_id? ? with_renewal_link_lock(&amount) : amount.call
+    end
+
     # Mirrors the callbacks in Lease: a new lease, or a first termination.
     def invoicer_will_run?
       new_record? || will_save_change_to_terminated_on?(from: nil)

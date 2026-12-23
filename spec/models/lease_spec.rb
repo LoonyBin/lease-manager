@@ -323,6 +323,28 @@ RSpec.describe Lease do
       expect(lease.errors[:security_deposit_value]).to include(deposit_message)
     end
 
+    # The check sees the renewal and expects no refund. By the time the refund
+    # is decided the link is gone, so the oversized refund is attempted.
+    context "when its renewal is unlinked before the refund is written" do
+      let!(:renewal) do
+        # rubocop:disable-next Rails/SkipsModelValidations -- links the lease without terminating it
+        create(:lease).tap { |other| other.update_column(:renewed_from_id, lease.id) }
+      end
+
+      before do
+        allow(lease).to receive(:note_first_termination).and_wrap_original do |note|
+          described_class.where(id: renewal.id).update_all(renewed_from_id: nil) # rubocop:disable Rails/SkipsModelValidations
+          note.call
+        end
+      end
+
+      it "refuses the termination and names the deposit", :aggregate_failures do
+        expect { expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(false) }
+          .not_to change(Invoice, :count)
+        expect(lease.errors[:security_deposit_value]).to eq([deposit_message])
+      end
+    end
+
     # The renewal invoices the difference between the two deposits, so the
     # stored deposit has to be near the limit for that difference to fit.
     it "is renewed with a deposit whose difference is within the limit", :aggregate_failures do
@@ -343,6 +365,12 @@ RSpec.describe Lease do
     let(:old_lease) do
       create(:lease, rent_amount: 1000, security_deposit_type: :fixed, security_deposit_value: 1000)
     end
+    # A renewal as the controller builds it: the lease it renews is named by id
+    # and not loaded yet.
+    let(:requested_renewal) do
+      attributes = described_class.renewal_attributes_from(old_lease)
+      described_class.new(attributes.merge(renewed_from_id: old_lease.id, enhancement_type: :percentage))
+    end
 
     it "credits a renewal against the deposit the lease it renews holds now" do
       renewal = described_class.build_renewal(old_lease)
@@ -351,6 +379,32 @@ RSpec.describe Lease do
       renewal.save!
 
       expect(renewal.invoices.credit_note.joins(:line_items).sum("line_items.amount")).to eq(1000)
+    end
+
+    it "refuses a renewal of a lease that moved to another owner before the renewal lock", :aggregate_failures do
+      requested_renewal.selectable_renewal_sources = described_class.all
+      move_before_lock(old_lease, create(:property))
+
+      expect(requested_renewal.save).to be(false)
+      expect(requested_renewal.errors[:renewed_from]).to eq(["is not a lease that can be renewed"])
+    end
+
+    # Ordinary leases must not queue behind each other, or behind renewals.
+    it "takes no renewal link lock for a new lease that renews nothing" do
+      lease = build(:lease)
+      statements = sql_statements { lease.save! }
+
+      expect(statements.grep(/pg_advisory_xact_lock/)).to be_empty
+    end
+
+    # Stands in for another request that commits while this one waits for the lock.
+    def move_before_lock(lease, property)
+      allow(described_class.connection).to receive(:execute).and_wrap_original do |execute, *args, **options|
+        if args.first.include?("pg_advisory_xact_lock")
+          described_class.where(id: lease.id).update_all(property_id: property.id) # rubocop:disable Rails/SkipsModelValidations
+        end
+        execute.call(*args, **options)
+      end
     end
 
     it "writes no refund for a lease that was renewed while its termination was being saved" do

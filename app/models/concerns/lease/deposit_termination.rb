@@ -32,8 +32,14 @@ class Lease
       @first_termination == true
     end
 
+    # The check before the save takes no lock, so a renewal it saw can be
+    # unlinked before the refund is written. If the invoice line then refuses
+    # an oversized deposit, the save still has to say why it failed.
     def write_termination_deposit_document
       SecurityDepositInvoicer.new(self).call
+    rescue ActiveRecord::RecordInvalid
+      add_oversized_deposit_error if security_deposit > LineItem::MAX_AMOUNT
+      raise
     end
   end
 end

@@ -10,6 +10,15 @@ RSpec.describe SecurityDepositInvoicer do
       expect(described_class.new(lease).document_amount).to eq(2000)
     end
 
+    # A lease that is not saved yet has no id, so no lease can have renewed it.
+    it "is the deposit for a new lease that already has a termination date" do
+      create(:lease)
+      lease = build(:lease, rent_amount: 1000, security_deposit_value: 2,
+                            start_date: Time.zone.today, terminated_on: Time.zone.today + 1.month)
+
+      expect(described_class.new(lease).document_amount).to eq(2000)
+    end
+
     it "is the absolute difference of the two deposits for a renewal", :aggregate_failures do
       old_lease = create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: 1.year.ago)
       renewal = build(:lease, property: old_lease.property, tenant: old_lease.tenant,
