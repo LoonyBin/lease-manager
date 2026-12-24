@@ -38,7 +38,7 @@ class Lease
     def write_termination_deposit_document
       SecurityDepositInvoicer.new(self).call
     rescue ActiveRecord::RecordInvalid
-      add_oversized_deposit_error if security_deposit > LineItem::MAX_AMOUNT
+      add_oversized_deposit_error if security_deposit.round(2) > LineItem::MAX_AMOUNT
       raise
     end
   end

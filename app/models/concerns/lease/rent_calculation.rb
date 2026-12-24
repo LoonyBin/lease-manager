@@ -118,13 +118,16 @@ class Lease
     # termination that writes no document, such as the one a renewal performs,
     # is not checked.
     #
+    # A line's amount is rounded to two decimals before it is judged, so these
+    # amounts are too: a deposit of months can work out with more decimals.
+    #
     # A lease already stored above the bound keeps working: an edit that
     # touches neither the deposit nor the termination date is not checked.
     def security_deposit_within_limit
       return if errors.include?(:rent_amount) || errors.include?(:security_deposit_value)
 
       amounts = [deposit_as_it_will_be_stored, (invoice_document_amount if invoicer_will_run?)]
-      add_oversized_deposit_error if amounts.compact.any? { |amount| amount.abs > LineItem::MAX_AMOUNT }
+      add_oversized_deposit_error if amounts.compact.any? { |amount| amount.abs.round(2) > LineItem::MAX_AMOUNT }
     end
 
     def add_oversized_deposit_error
@@ -138,11 +141,12 @@ class Lease
     # lock is taken before that lease is first loaded: what is read here and in
     # Lease::Renewable's checks then stays what the save writes, and the lock
     # order stays the one Lease::Renewable uses. A first termination takes
-    # no lock here: a renewal cannot be undone, and the invoicer decides again
-    # under the row lock in the callback, so a read that is a moment old can
-    # only refuse a termination that would write nothing. Locking would also
-    # make two terminations queue before the row lock that settles which one
-    # is the first.
+    # no lock here, and the invoicer decides again under the row lock in the
+    # callback. A renewal can be added or unlinked in between: the check then
+    # refuses a termination that would have written nothing, or the callback
+    # refuses the refund and names the deposit. Locking would also make two
+    # terminations queue before the row lock that settles which one is the
+    # first.
     #
     # The invoicer's amount may depend on the lease being renewed. A source the
     # user may not name counts as absent (the renewal rule refuses it), so its

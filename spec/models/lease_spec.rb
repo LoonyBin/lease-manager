@@ -243,6 +243,14 @@ RSpec.describe Lease do
       expect(lease).not_to be_valid
     end
 
+    # The invoice line rounds the amount to two decimals before it is judged.
+    it "accepts a deposit of months that rounds down to the limit", :aggregate_failures do
+      lease = create(:lease, rent_amount: "49999999.997", security_deposit_type: :months, security_deposit_value: 2)
+
+      expect(lease.invoices.invoice.joins(:line_items).sum("line_items.amount")).to eq(BigDecimal("99999999.99"))
+      expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(true)
+    end
+
     it "reports a deposit that is not a number once", :aggregate_failures do
       lease = build(:lease, security_deposit_value: "abc")
       lease.valid?
