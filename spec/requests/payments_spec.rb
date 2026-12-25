@@ -203,6 +203,24 @@ RSpec.describe "Payments" do
       end
     end
 
+    context "with an amount above 99,999,999.99" do
+      before { sign_in_admin }
+
+      let(:too_large_params) { { payment: { lease_id: lease.id, amount: "100000000", date: Time.zone.today } } }
+
+      it "refuses it with a validation message", :aggregate_failures do
+        expect { post payments_path, params: too_large_params }.not_to change(Payment, :count)
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.body).to include("must be less than or equal to 99999999.99")
+      end
+
+      it "reports the error on the amount over JSON", :aggregate_failures do
+        post payments_path(format: :json), params: too_large_params
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(response.parsed_body["errors"]["amount"]).to be_present
+      end
+    end
+
     context "with attachment" do
       before { sign_in_admin }
 
@@ -394,6 +412,21 @@ RSpec.describe "Payments" do
         expect(response).to have_http_status(:ok)
         expect(payment.reload.amount).to eq(500)
         expect(invoice.reload.balance).to eq(500)
+      end
+    end
+
+    context "when correcting the amount above 99,999,999.99" do
+      before { sign_in_admin }
+
+      let!(:payment) do
+        create(:payment, lease: lease, amount: 1000, date: Date.new(2025, 6, 15), status: :confirmed)
+      end
+
+      it "is refused and leaves the payment unchanged", :aggregate_failures do
+        patch payment_path(payment), params: { payment: { amount: "100000000" } }
+
+        expect(response).to have_http_status(:unprocessable_content)
+        expect(payment.reload.amount).to eq(1000)
       end
     end
 

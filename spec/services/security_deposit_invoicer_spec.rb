@@ -3,6 +3,49 @@
 require "rails_helper"
 
 RSpec.describe SecurityDepositInvoicer do
+  describe "#document_amount" do
+    it "is the deposit for a new lease" do
+      lease = build(:lease, rent_amount: 1000, security_deposit_value: 2)
+
+      expect(described_class.new(lease).document_amount).to eq(2000)
+    end
+
+    # A lease that is not saved yet has no id, so no lease can have renewed it.
+    it "is the deposit for a new lease that already has a termination date" do
+      create(:lease)
+      lease = build(:lease, rent_amount: 1000, security_deposit_value: 2,
+                            start_date: Time.zone.today, terminated_on: Time.zone.today + 1.month)
+
+      expect(described_class.new(lease).document_amount).to eq(2000)
+    end
+
+    it "is the absolute difference of the two deposits for a renewal", :aggregate_failures do
+      old_lease = create(:lease, rent_amount: 1000, security_deposit_value: 2, start_date: 1.year.ago)
+      renewal = build(:lease, property: old_lease.property, tenant: old_lease.tenant,
+                              rent_amount: 800, security_deposit_value: 2, renewed_from: old_lease)
+
+      expect(described_class.new(renewal).document_amount).to eq(400)
+    end
+
+    context "when the lease was renewed" do
+      let(:old_lease) do
+        create(:lease, rent_amount: 1000, security_deposit_value: 2,
+                       terminated_on: Date.yesterday, start_date: 1.year.ago)
+      end
+
+      before do
+        create(:lease, property: old_lease.property, tenant: old_lease.tenant,
+                       rent_amount: 1200, security_deposit_value: 2,
+                       renewed_from: old_lease, start_date: Time.zone.today)
+        old_lease.reload.assign_attributes(terminated_on: Time.zone.today - 2.days)
+      end
+
+      it "is nil for the lease the renewal terminated" do
+        expect(described_class.new(old_lease).document_amount).to be_nil
+      end
+    end
+  end
+
   describe "#call" do
     context "when handling invoice dates" do
       it "uses today's date if lease starts in the future" do

@@ -135,7 +135,7 @@ RSpec.describe Lease do
       let(:limit_message) { "must be less than or equal to 99,999,999.99" }
 
       it "accepts the largest rent the money columns can hold", :aggregate_failures do
-        lease = build(:lease, rent_amount: "99999999.99")
+        lease = build(:lease, rent_amount: "99999999.99", security_deposit_type: :fixed)
 
         expect(lease).to be_valid
         expect(lease.errors[:rent_amount]).to be_empty
@@ -209,6 +209,219 @@ RSpec.describe Lease do
 
       expect(renewal).not_to be_valid
       expect(renewal.errors[:rent_amount]).to include(limit_message)
+    end
+  end
+
+  def sql_statements(&)
+    statements = []
+    subscriber = ActiveSupport::Notifications.subscribe("sql.active_record") { |*, payload| statements << payload[:sql] }
+    yield
+    statements
+  ensure
+    ActiveSupport::Notifications.unsubscribe(subscriber)
+  end
+
+  describe "security deposit limit" do
+    let(:deposit_message) do
+      "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold"
+    end
+
+    it "accepts a fixed deposit of 99,999,999.99" do
+      expect(build(:lease, security_deposit_type: :fixed, security_deposit_value: "99999999.99")).to be_valid
+    end
+
+    it "refuses a fixed deposit above the limit", :aggregate_failures do
+      lease = build(:lease, security_deposit_type: :fixed, security_deposit_value: "100000000")
+
+      expect(lease).not_to be_valid
+      expect(lease.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    it "refuses a deposit of months that works out above the limit" do
+      lease = build(:lease, rent_amount: 60_000_000, security_deposit_type: :months, security_deposit_value: 2)
+
+      expect(lease).not_to be_valid
+    end
+
+    # The invoice line rounds the amount to two decimals before it is judged.
+    it "accepts a deposit of months that rounds down to the limit", :aggregate_failures do
+      lease = create(:lease, rent_amount: "49999999.997", security_deposit_type: :months, security_deposit_value: 2)
+
+      expect(lease.invoices.invoice.joins(:line_items).sum("line_items.amount")).to eq(BigDecimal("99999999.99"))
+      expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(true)
+    end
+
+    it "reports a deposit that is not a number once", :aggregate_failures do
+      lease = build(:lease, security_deposit_value: "abc")
+      lease.valid?
+
+      expect(lease.errors[:security_deposit_value]).not_to include(deposit_message)
+    end
+
+    it "refuses a stored lease whose deposit is raised above the limit" do
+      lease = create(:lease, security_deposit_type: :fixed, security_deposit_value: 1000)
+
+      expect(lease.update(security_deposit_value: "100000000")).to be(false)
+    end
+
+    it "checks the deposit against the stored row when another instance changed the rent", :aggregate_failures do
+      lease = create(:lease, rent_amount: 60_000_000, security_deposit_type: :months, security_deposit_value: 1)
+      other = described_class.find(lease.id)
+      lease.update!(rent_amount: 90_000_000)
+
+      expect(other.update(security_deposit_value: 1.5)).to be(false)
+      expect(other.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    it "checks a rent change against the stored deposit type", :aggregate_failures do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :fixed, security_deposit_value: 2)
+      other = described_class.find(lease.id)
+      lease.update!(security_deposit_type: :months)
+
+      expect(other.update(rent_amount: 60_000_000)).to be(false)
+      expect(other.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    it "accepts a rent change when the deposit stays fixed" do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :fixed, security_deposit_value: 2)
+      other = described_class.find(lease.id)
+
+      expect(other.update(rent_amount: 60_000_000)).to be(true)
+    end
+
+    # A renewal's save takes the renewal link lock and then the row of the lease
+    # it renews. This check also locks that row, so it must take the renewal
+    # link lock first, or the two saves can wait for each other.
+    it "takes the renewal link lock before it locks the row" do
+      lease = create(:lease, rent_amount: 40_000_000, security_deposit_type: :months, security_deposit_value: 1)
+      statements = sql_statements { described_class.find(lease.id).update!(rent_amount: 41_000_000) }
+
+      expect(statements.index { |sql| sql.include?("pg_advisory_xact_lock") })
+        .to be < statements.index { |sql| sql.include?("FOR UPDATE") }
+    end
+  end
+
+  describe "a lease that is already stored above the security deposit limit" do
+    let(:deposit_message) do
+      "gives a security deposit above 99,999,999.99, the largest amount an invoice can hold"
+    end
+    let(:lease) do
+      lease = create(:lease, security_deposit_type: :fixed, security_deposit_value: 1000)
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      lease.update_column(:security_deposit_value, BigDecimal("1e9"))
+      lease.reload
+    end
+
+    it "can be saved when another field changes" do
+      expect(lease.update(quantity: 2)).to be(true)
+    end
+
+    it "can have a termination date it already has corrected" do
+      lease.update_column(:terminated_on, lease.start_date + 1.month) # rubocop:disable Rails/SkipsModelValidations
+      lease.reload
+
+      expect(lease.update(terminated_on: lease.start_date + 2.months)).to be(true)
+    end
+
+    it "refuses a termination that would invoice the deposit", :aggregate_failures do
+      lease
+
+      expect { expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(false) }
+        .not_to change(Invoice, :count)
+      expect(lease.errors[:security_deposit_value]).to include(deposit_message)
+    end
+
+    # The check sees the renewal and expects no refund. By the time the refund
+    # is decided the link is gone, so the oversized refund is attempted.
+    context "when its renewal is unlinked before the refund is written" do
+      let!(:renewal) do
+        # rubocop:disable-next Rails/SkipsModelValidations -- links the lease without terminating it
+        create(:lease).tap { |other| other.update_column(:renewed_from_id, lease.id) }
+      end
+
+      before do
+        allow(lease).to receive(:note_first_termination).and_wrap_original do |note|
+          described_class.where(id: renewal.id).update_all(renewed_from_id: nil) # rubocop:disable Rails/SkipsModelValidations
+          note.call
+        end
+      end
+
+      it "refuses the termination and names the deposit", :aggregate_failures do
+        expect { expect(lease.update(terminated_on: lease.start_date + 1.month)).to be(false) }
+          .not_to change(Invoice, :count)
+        expect(lease.errors[:security_deposit_value]).to eq([deposit_message])
+      end
+    end
+
+    # The renewal invoices the difference between the two deposits, so the
+    # stored deposit has to be near the limit for that difference to fit.
+    it "is renewed with a deposit whose difference is within the limit", :aggregate_failures do
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      lease.update_column(:security_deposit_value, BigDecimal("100000000"))
+      renewal = described_class.build_renewal(lease.reload)
+      renewal.security_deposit_value = 1000
+
+      expect { renewal.save! }.to change(described_class, :count).by(1)
+      expect(lease.reload.terminated_on).to be_present
+    end
+  end
+
+  # The deposit check and the invoicer read the lease a renewal replaces, or
+  # the renewal a lease has, while another request may be changing them. They
+  # have to see the stored rows, not what an earlier read left in memory.
+  describe "security deposit documents when another request changed the renewal link" do
+    let(:old_lease) do
+      create(:lease, rent_amount: 1000, security_deposit_type: :fixed, security_deposit_value: 1000)
+    end
+    # A renewal as the controller builds it: the lease it renews is named by id
+    # and not loaded yet.
+    let(:requested_renewal) do
+      attributes = described_class.renewal_attributes_from(old_lease)
+      described_class.new(attributes.merge(renewed_from_id: old_lease.id, enhancement_type: :percentage))
+    end
+
+    it "credits a renewal against the deposit the lease it renews holds now" do
+      renewal = described_class.build_renewal(old_lease)
+      renewal.assign_attributes(security_deposit_value: 1000, enhancement_type: :percentage, enhancement_amount: 5)
+      described_class.find(old_lease.id).update!(security_deposit_value: 2000)
+      renewal.save!
+
+      expect(renewal.invoices.credit_note.joins(:line_items).sum("line_items.amount")).to eq(1000)
+    end
+
+    it "refuses a renewal of a lease that moved to another owner before the renewal lock", :aggregate_failures do
+      requested_renewal.selectable_renewal_sources = described_class.all
+      move_before_lock(old_lease, create(:property))
+
+      expect(requested_renewal.save).to be(false)
+      expect(requested_renewal.errors[:renewed_from]).to eq(["is not a lease that can be renewed"])
+    end
+
+    # Ordinary leases must not queue behind each other, or behind renewals.
+    it "takes no renewal link lock for a new lease that renews nothing" do
+      lease = build(:lease)
+      statements = sql_statements { lease.save! }
+
+      expect(statements.grep(/pg_advisory_xact_lock/)).to be_empty
+    end
+
+    # Stands in for another request that commits while this one waits for the lock.
+    def move_before_lock(lease, property)
+      allow(described_class.connection).to receive(:execute).and_wrap_original do |execute, *args, **options|
+        if args.first.include?("pg_advisory_xact_lock")
+          described_class.where(id: lease.id).update_all(property_id: property.id) # rubocop:disable Rails/SkipsModelValidations
+        end
+        execute.call(*args, **options)
+      end
+    end
+
+    it "writes no refund for a lease that was renewed while its termination was being saved" do
+      stale = described_class.find(old_lease.id)
+      stale.renewal # the association is now cached as empty
+      described_class.build_renewal(described_class.find(old_lease.id)).save!
+
+      expect { stale.update!(terminated_on: stale.start_date + 1.month) }
+        .not_to(change { old_lease.invoices.credit_note.count })
     end
   end
 
@@ -334,6 +547,16 @@ RSpec.describe Lease do
       lease = described_class.build_renewal(source_lease)
 
       expect(lease).to be_valid
+    end
+
+    it "does not let an unselectable renewal source's deposit show in the errors", :aggregate_failures do
+      # rubocop:disable-next Rails/SkipsModelValidations -- a lease saved before the deposit had a limit
+      source_lease.update_column(:security_deposit_value, BigDecimal("100000000"))
+      lease = build(:lease, property: owned_property, renewed_from: source_lease.reload,
+                            security_deposit_type: :fixed, security_deposit_value: 0)
+      lease.selectable_renewal_sources = described_class.none
+
+      expect(lease.tap(&:valid?).errors[:security_deposit_value]).to be_empty
     end
 
     it "leaves a lease alone when its renewal source did not change" do
@@ -1159,6 +1382,23 @@ RSpec.describe Lease do
       it "sums balances for all unsettled invoices" do
         lease.recalculate_cached_balance!
         expect(lease.reload.cached_balance).to eq(1000)
+      end
+    end
+
+    context "when the unsettled invoices add up to more than one amount can hold" do
+      before do
+        2.times { finalize_invoice_of(60_000_000) }
+      end
+
+      def finalize_invoice_of(amount)
+        invoice = create(:invoice, lease: lease, status: :draft)
+        invoice.line_items.destroy_all
+        create(:line_item, invoice: invoice, amount: amount, tax_rate: nil)
+        invoice.update!(status: :finalized)
+      end
+
+      it "stores the total" do
+        expect(lease.reload.cached_balance).to eq(BigDecimal("120000000"))
       end
     end
 

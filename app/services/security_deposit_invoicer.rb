@@ -12,6 +12,14 @@ class SecurityDepositInvoicer
     create_document
   end
 
+  # The amount of the document #call would create, or nil when it would create
+  # none. Lease uses it to refuse a save whose document could not be stored.
+  def document_amount
+    return if event.nil?
+
+    amount&.abs
+  end
+
   private
 
   def create_document
@@ -35,7 +43,7 @@ class SecurityDepositInvoicer
 
   def event
     @event ||= if @lease.terminated_on?
-                 :termination if @lease.renewal.nil?
+                 :termination unless renewed?
                elsif @lease.renewed_from.present?
                  :renewal
                else
@@ -73,8 +81,25 @@ class SecurityDepositInvoicer
     @amount ||= if new? || termination?
                   @lease.security_deposit
                 else
-                  @lease.security_deposit - @lease.renewed_from.security_deposit
+                  @lease.security_deposit - renewed_from_deposit
                 end
+  end
+
+  # Another request may have renewed the lease, or changed the deposit of the
+  # lease it renews, after this lease was loaded, so both are read from the
+  # database rather than from an association cached earlier.
+  def renewed?
+    # An unsaved lease has no id, and a query for one would match every lease
+    # that renews nothing.
+    return false if @lease.new_record?
+
+    Lease.unscoped.exists?(renewed_from_id: @lease.id)
+  end
+
+  def renewed_from_deposit
+    return @lease.renewed_from.security_deposit if @lease.renewed_from_id.nil?
+
+    Lease.unscoped.find(@lease.renewed_from_id).security_deposit
   end
 
   def description
