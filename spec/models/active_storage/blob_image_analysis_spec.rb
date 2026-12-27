@@ -10,7 +10,7 @@ require "rails_helper"
 # generation is the latent trap #183 exists to close, so it is guarded here too.
 RSpec.describe ActiveStorage::Blob do
   let(:blob) do
-    Rails.root.join("spec/fixtures/files/sample.png").open do |io|
+    file_fixture("sample.png").open do |io|
       described_class.create_and_upload!(io: io, filename: "sample.png", content_type: "image/png")
     end
   end
