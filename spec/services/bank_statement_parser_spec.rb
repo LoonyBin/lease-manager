@@ -56,6 +56,31 @@ RSpec.describe BankStatementParser do
     end
   end
 
+  it "reads every row of a file that mixes line endings" do
+    body = "date,amount,description,reference,\"note\rx\"\n2026-03-10,10,a,R1,\n" \
+           "2026-03-11,20,b,R2,\r2026-03-12,30,c,R3,\r\n2026-03-13,40,d,R4,"
+
+    expect(parse(body).map { |row| [row.date.day, row.amount.to_i, row.reference] })
+      .to eq([[10, 10, "R1"], [11, 20, "R2"], [12, 30, "R3"], [13, 40, "R4"]])
+  end
+
+  it "reads a CRLF file with a line break inside a quoted description" do
+    body = "date,amount,description,reference\r\n" \
+           "2026-03-10,10,\"Rent\r\nMarch\",R1\r\n" \
+           "2026-03-11,20,b,R2\r\n"
+
+    expect(parse(body).map { |row| [row.description, row.reference] })
+      .to eq([%W[Rent\nMarch R1], %w[b R2]])
+  end
+
+  it "names the line separator itself rather than leaving CSV to choose one" do
+    allow(CSV).to receive(:new).and_call_original
+
+    parse(csv("2026-03-10,10,a,b"))
+
+    expect(CSV).to have_received(:new).with(anything, hash_including(row_sep: "\n"))
+  end
+
   it "refuses a file missing a required header" do
     expect { parse("date,description\n2026-03-10,x") }.to raise_error(described_class::Error, /amount column/)
   end
