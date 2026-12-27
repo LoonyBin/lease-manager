@@ -42,7 +42,7 @@ class BankStatementParser
   # empty rows is refused without being parsed in full. Blank rows count toward
   # the limit but are not returned; numbers match the spreadsheet's.
   def read_rows
-    csv = CSV.new(utf8_text, headers: true, header_converters: ->(h) { h.to_s.strip.downcase })
+    csv = csv_reader
     kept = csv.each_with_index.filter_map do |row, index|
       raise Error, "The file has more than #{MAX_ROWS} rows." if index >= MAX_ROWS
 
@@ -52,6 +52,13 @@ class BankStatementParser
     kept
   rescue CSV::MalformedCSVError
     raise Error, "The file is not valid CSV."
+  end
+
+  # A statement can mix line endings, which loses rows without an error unless
+  # they are made one kind before CSV reads the file.
+  def csv_reader
+    CSV.new(utf8_text.gsub(/\r\n?/, "\n"), row_sep: "\n", headers: true,
+                                           header_converters: ->(h) { h.to_s.strip.downcase })
   end
 
   def check_headers(headers)
